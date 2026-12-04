@@ -130,10 +130,9 @@ describe("plan routes from the HTTP contract", () => {
       patchCue,
       "PATCH",
       { planId: plan.id, cueId: cueA.id },
-      { responsiblePerson: "Anh Minh", listeningApproved: true, version: b.body.version },
+      { responsiblePerson: "Anh Minh", version: b.body.version },
     );
     expect(edited.body.stages[0].cues[0]).toMatchObject({ responsiblePerson: "Anh Minh" });
-    expect(edited.body.stages[0].cues[0].listeningApprovedAt).not.toBeNull();
 
     const ordered = await call(orderCues, "PUT", { planId: plan.id, stageId }, { cueIds: [cueB.id, cueA.id], version: edited.body.version });
     expect(ordered.body.stages[0].cues.map((cue: { id: string }) => cue.id)).toEqual([cueB.id, cueA.id]);

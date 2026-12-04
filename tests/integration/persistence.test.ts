@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { deleteAccount, openSession, userFromToken } from "@/server/auth";
 import { buildHandoff, readPackageFile } from "@/server/handoff";
 import { createUpload, getOwnedAsset, saveRevision } from "@/server/media/assets";
-import { addCue, addStage, confirmReadiness, createPlan, updateCue } from "@/server/plans";
+import { addCue, addStage, createPlan } from "@/server/plans";
 import { addPlaylistItem, createPlaylist, updatePlaylist } from "@/server/playlists";
 import { createImport } from "@/server/youtube/imports";
 import { exportNow } from "../helpers/exports";
@@ -61,12 +61,6 @@ describe("persisted wedding music flow", () => {
       instruction: "Bắt đầu khi MC giới thiệu.",
       version: staged.version,
     });
-    const approved = await updateCue(first.user.id, plan.id, cued.stages[0].cues[0].id, {
-      listeningApproved: true,
-      version: cued.version,
-    });
-    const ready = await confirmReadiness(first.user.id, plan.id, approved.version);
-    expect(ready.state).toBe("READY");
     const pack = await buildHandoff(first.user.id, plan.id);
     const zip = await readPackageFile(first.user.id, plan.id, pack.id);
     const zipPath = path.join(dir, "handoff.zip");

@@ -1,7 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useConfirm } from "@/components/confirm-dialog";
+import { CUE_UPDATED_FLASH } from "@/components/cue-update-flash";
 import { ExportControl, type ExportJob } from "@/components/export-control";
 import { clock } from "@/components/format";
 import { newIdempotencyKey } from "@/components/idempotency-key";
@@ -130,6 +133,9 @@ export function WaveformEditor({
   initialExport,
   title,
   facts,
+  mode = "create",
+  returnTo = "/thu-vien",
+  sharedWith = null,
 }: {
   assetId: string;
   durationMs: number;
@@ -137,7 +143,13 @@ export function WaveformEditor({
   initialExport: ExportJob | null;
   title: string;
   facts: string[];
+  mode?: "create" | "edit";
+  returnTo?: string;
+  sharedWith?: { uses: number; names: string[] } | null;
 }) {
+  const router = useRouter();
+  const confirm = useConfirm();
+  const editing = mode === "edit" && initialRevision !== null;
   const maxEnd = Math.floor(durationMs / 10) * 10;
   const [baseline] = useState<Revision>(() =>
     initialRevision
@@ -579,6 +591,28 @@ export function WaveformEditor({
     setSaving(true);
     setMessage("");
     saveKeyRef.current ??= newIdempotencyKey();
+    if (editing && initialRevision) {
+      try {
+        const response = await fetch(`/api/revisions/${initialRevision.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...draft, name: name.trim() }),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setMessage(`${body.error?.message ?? "Không lưu được."} Bản cắt đã lưu trước đó vẫn được giữ nguyên.`);
+          return;
+        }
+        sessionStorage.setItem(CUE_UPDATED_FLASH, "1");
+        setSaved({ ...draft, id: initialRevision.id, name: body.revision?.name ?? null });
+        router.push(returnTo);
+      } catch {
+        setMessage("Không lưu được. Bản cắt đã lưu trước đó vẫn được giữ nguyên. Hãy thử lại.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     try {
       const response = await fetch(`/api/assets/${assetId}/revisions`, {
         method: "POST",
@@ -603,6 +637,18 @@ export function WaveformEditor({
     } finally {
       setSaving(false);
     }
+  }
+
+  async function leave(event: React.MouseEvent) {
+    if (!dirty) return;
+    event.preventDefault();
+    const approved = await confirm({
+      title: "Bỏ thay đổi chưa lưu?",
+      message: "Bản cắt đã lưu vẫn được giữ nguyên. Các thay đổi đang sửa sẽ mất.",
+      confirmLabel: "Bỏ thay đổi",
+      cancelLabel: "Tiếp tục sửa",
+    });
+    if (approved) router.push(returnTo);
   }
 
   function msAt(clientX: number) {
@@ -796,11 +842,15 @@ export function WaveformEditor({
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-6">
         <div className="min-w-0">
-          <Link href="/thu-vien" className="mb-3 inline-flex min-h-[44px] items-center gap-2 text-sm text-studio-muted no-underline hover:text-studio-text">
+          <Link
+            href={editing ? returnTo : "/thu-vien"}
+            onClick={editing ? (event) => void leave(event) : undefined}
+            className="mb-3 inline-flex min-h-[44px] items-center gap-2 text-sm text-studio-muted no-underline hover:text-studio-text"
+          >
             <ArrowLeftIcon className="h-4 w-4" />
-            Về thư viện
+            {editing ? "Về kế hoạch" : "Về thư viện"}
           </Link>
-          <p className="studio-label">Trình sửa nhạc</p>
+          <p className="studio-label">{editing ? "Sửa bản cắt đã lưu" : "Trình sửa nhạc"}</p>
           <h1 className="mt-1 break-words font-serif text-h1 font-normal">{title}</h1>
           <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-studio-muted">
             {facts.map((fact) => <span key={fact}>{fact}</span>)}
@@ -853,8 +903,13 @@ export function WaveformEditor({
             className="studio-primary max-sm:w-full"
           >
             <CheckIcon />
-            {saving ? "Đang lưu…" : "Lưu bản mới"}
+            {saving ? "Đang lưu…" : editing ? "Lưu thay đổi" : "Lưu bản mới"}
           </button>
+          {editing ? (
+            <Link href={returnTo} onClick={(event) => void leave(event)} className="studio-btn max-sm:w-full">
+              Huỷ
+            </Link>
+          ) : null}
         </form>
       </div>
 
@@ -1085,6 +1140,13 @@ export function WaveformEditor({
         </fieldset>
       </div>
 
+      {editing && sharedWith ? (
+        <p className="flex items-start gap-2 rounded-sm border border-studio-line px-4 py-3 text-base text-studio-muted" role="note">
+          <AlertIcon className="mt-1 h-4 w-4 shrink-0" />
+          Bản cắt này đang dùng ở {sharedWith.uses} chỗ ({sharedWith.names.join(", ")}). Lưu thay đổi sẽ cập nhật bản cắt cho tất cả.
+        </p>
+      ) : null}
+
       {invalid ? (
         <p className="flex items-start gap-2 rounded-sm border border-studio-accent px-4 py-3 text-base text-studio-accent" role="alert">
           <AlertIcon className="mt-1 h-4 w-4 shrink-0" />
@@ -1095,7 +1157,7 @@ export function WaveformEditor({
         <p className="text-base text-studio-text" role="status">{message}</p>
       ) : null}
 
-      <section aria-labelledby="export-title" className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-studio-line bg-studio-panel p-4">
+      {editing ? null : <section aria-labelledby="export-title" className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-studio-line bg-studio-panel p-4">
         <div>
           <h2 id="export-title" className="font-serif text-h3">Xuất MP3</h2>
           <p className="mt-1 text-sm text-studio-muted">
@@ -1107,7 +1169,7 @@ export function WaveformEditor({
           </p>
         </div>
         {saved ? <ExportControl key={saved.id} revisionId={saved.id} initial={savedExport} tone="studio" /> : null}
-      </section>
+      </section>}
     </div>
   );
 }

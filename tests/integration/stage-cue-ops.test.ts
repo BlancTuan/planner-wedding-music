@@ -10,7 +10,6 @@ import { createUpload, saveRevision } from "@/server/media/assets";
 import {
   addCue,
   addStage,
-  confirmReadiness,
   createPlan,
   duplicateStage,
   getPlan,
@@ -19,7 +18,6 @@ import {
   reorderCues,
   reorderStages,
   snapshotStageFromPlaylist,
-  updateCue,
   updateStage,
 } from "@/server/plans";
 import { addPlaylistItem, createPlaylist } from "@/server/playlists";
@@ -108,35 +106,31 @@ describe("stage operations", () => {
     expect((await getPlan(user.id, plan.id)).stages.map((stage) => stage.name)).toEqual(["A", "B"]);
   });
 
-  it("duplicates a stage with its cues right after the original, without approval", async () => {
+  it("duplicates a stage with its cues right after the original", async () => {
     const plan = await planWithStages(["A", "B"]);
     const [a] = plan.stages.map((stage) => stage.id);
     const cued = await withCues(plan.id, a, ["một", "hai"]);
-    const approved = await updateCue(user.id, plan.id, cued.stages[0].cues[0].id, { listeningApproved: true, version: cued.version });
 
-    const copied = await duplicateStage(user.id, plan.id, a, approved.version);
+    const copied = await duplicateStage(user.id, plan.id, a, cued.version);
 
     expect(copied.stages.map((stage) => stage.name)).toEqual(["A", "A (bản sao)", "B"]);
     expect(copied.stages[1].cues.map((cue) => cue.instruction)).toEqual(["một", "hai"]);
-    expect(copied.stages[1].cues.every((cue) => cue.revisionId === revisionId && cue.listeningApprovedAt === null)).toBe(true);
+    expect(copied.stages[1].cues.every((cue) => cue.revisionId === revisionId)).toBe(true);
   });
 
-  it("removes a stage with its cues and invalidates a ready plan", async () => {
+  it("removes a stage with its cues", async () => {
     const plan = await planWithStages(["A", "B", "C"]);
     const [, b] = plan.stages.map((stage) => stage.id);
     let current = plan;
     for (const stage of plan.stages) {
       current = await withCues(plan.id, stage.id, ["phát"]);
-      const cue = current.stages.find((item) => item.id === stage.id)!.cues[0];
-      current = await updateCue(user.id, plan.id, cue.id, { listeningApproved: true, version: current.version });
     }
-    const ready = await confirmReadiness(user.id, plan.id, current.version);
 
-    const removed = await removeStage(user.id, plan.id, b, ready.version);
+    const removed = await removeStage(user.id, plan.id, b, current.version);
 
     expect(removed.stages.map((stage) => stage.name)).toEqual(["A", "C"]);
     expect(removed.stages.map((stage) => stage.position)).toEqual([0, 1]);
-    expect(removed.state).toBe("NEEDS_REVIEW");
+    expect(removed.state).toBe("DRAFT");
   });
 
   it("stores approximate time, duration and clears the description", async () => {

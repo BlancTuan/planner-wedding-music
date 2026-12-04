@@ -48,13 +48,13 @@ describe("concurrent plan edits with the same version", () => {
     const [first, second] = plan.stages[0].cues;
 
     const results = await Promise.allSettled([
-      updateCue(user.id, plan.id, first.id, { listeningApproved: true, version: plan.version }),
-      updateCue(user.id, plan.id, second.id, { listeningApproved: true, version: plan.version }),
+      updateCue(user.id, plan.id, first.id, { responsiblePerson: "Một", version: plan.version }),
+      updateCue(user.id, plan.id, second.id, { responsiblePerson: "Hai", version: plan.version }),
     ]);
 
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const after = await getPlan(user.id, plan.id);
-    expect(after.stages[0].cues.filter((cue) => cue.listeningApprovedAt !== null)).toHaveLength(1);
+    expect(after.stages[0].cues.filter((cue) => cue.responsiblePerson !== null)).toHaveLength(1);
     expect(after.version).toBe(plan.version + 1);
   });
 
@@ -88,7 +88,7 @@ describe("concurrent plan edits with the same version", () => {
 
     await expect(addStage(user.id, plan.id, "B", archived.version)).rejects.toMatchObject({ status: 409, code: "PLAN_ARCHIVED" });
     await expect(
-      updateCue(user.id, plan.id, plan.stages[0].cues[0].id, { listeningApproved: true, version: archived.version }),
+      updateCue(user.id, plan.id, plan.stages[0].cues[0].id, { responsiblePerson: "Một", version: archived.version }),
     ).rejects.toMatchObject({ code: "PLAN_ARCHIVED" });
     expect((await getPlan(user.id, plan.id)).state).toBe("ARCHIVED");
   });

@@ -119,8 +119,8 @@ export async function setPublishState(actorId: string, trackId: string, publishe
 }
 
 export async function replaceCatalogMedia(actorId: string, trackId: string, filename: string, bytes: Buffer) {
-  const track = await one<{ audioAssetId: string | null; version: number }>(
-    `SELECT audio_asset_id AS "audioAssetId", version FROM catalog_tracks WHERE id = $1`,
+  const track = await one<{ audioAssetId: string | null; version: number; title: string }>(
+    `SELECT audio_asset_id AS "audioAssetId", version, title FROM catalog_tracks WHERE id = $1`,
     [trackId],
   );
   if (!track) throw new AppError(404, "NOT_FOUND", "Không thấy bài trong danh mục.");
@@ -128,6 +128,7 @@ export async function replaceCatalogMedia(actorId: string, trackId: string, file
     userId: actorId,
     sourceType: "CATALOG",
     filename,
+    songName: track.title,
     bytes,
   });
   if (track.audioAssetId) {

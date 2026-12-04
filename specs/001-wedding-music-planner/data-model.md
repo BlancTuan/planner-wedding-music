@@ -158,7 +158,7 @@ Source bytes are insert-only. A ready asset is not updated in place to change it
 | `AudioRevision.processingVersion` | Required integer |
 | `AudioRevision.createdAt` | Required timestamp |
 
-`trimEndMs - trimStartMs` is at least 1000. `fadeInMs + fadeOutMs` is at most the clip length. Rows are not updated after insert.
+`trimEndMs - trimStartMs` is at least 1000. `fadeInMs + fadeOutMs` is at most the clip length. The library editor never updates a row; it inserts a new one. The only update path is the Planning "Chỉnh sửa" action (`PATCH /api/revisions/{revisionId}`), which keeps the id, so every cue and playlist item that references the revision sees the new cut. The completed `ExportArtifact` of that revision is replaced by a newly rendered one.
 
 ## UploadJob
 
@@ -292,7 +292,8 @@ Cues remain stored when `status` changes.
 | --- | --- |
 | `HandoffPackage.id` | Required UUID |
 | `HandoffPackage.planId` | Required reference |
-| `HandoffPackage.planVersion` | Required integer copied from the plan at build time |
+| `HandoffPackage.planVersion` | Required integer copied from the plan at build time; used only to detect outdated packages |
+| `HandoffPackage.packageVersion` | Required integer, 1 for the first successful package of a plan, then +1 per successful package; unique per plan; shown in the UI, the ZIP file name and the PDF/CSV |
 | `HandoffPackage.state` | Required, `QUEUED`, `PROCESSING`, `COMPLETED`, `FAILED`, or `CANCELLED` |
 | `HandoffPackage.storageKey` | Optional, required when `COMPLETED` |
 | `HandoffPackage.isOutdated` | Required boolean, true when the plan version later differs |
@@ -337,5 +338,5 @@ Unique `(userId, key)`. The same key with a different hash is a conflict.
 - Upload ready requires a validated asset and a waveform.
 - YouTube metadata does not change `acquisitionState` to success.
 - Export completed does not set `MusicCue.listeningApprovedAt`.
-- Plan `READY` requires stored readiness success plus `listeningApprovedAt`.
+- Readiness confirmation and listening approval are removed. Plans are `DRAFT` or `ARCHIVED`; legacy `READY` and `NEEDS_REVIEW` rows return to `DRAFT` on the next edit. Package builds still check missing stage music, source, permission and MP3 export integrity.
 - A change to cue content, revision choice, order, or instruction increments `WeddingPlan.version`, clears `listeningApprovedAt`, and sets state to `NEEDS_REVIEW` when it was `READY`.

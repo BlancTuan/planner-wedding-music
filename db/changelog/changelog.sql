@@ -415,3 +415,15 @@ CREATE TABLE audio_session_exports (
   error_code varchar(64),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+--changeset wedding:010-handoff-package-version
+ALTER TABLE handoff_packages ADD COLUMN package_version integer;
+UPDATE handoff_packages p SET package_version = ranked.version
+FROM (
+  SELECT id, row_number() OVER (PARTITION BY plan_id ORDER BY created_at, id) AS version
+  FROM handoff_packages
+) ranked
+WHERE p.id = ranked.id;
+ALTER TABLE handoff_packages ALTER COLUMN package_version SET NOT NULL;
+ALTER TABLE handoff_packages ADD CONSTRAINT handoff_packages_package_version_check CHECK (package_version >= 1);
+CREATE UNIQUE INDEX handoff_packages_plan_package_version_idx ON handoff_packages (plan_id, package_version);

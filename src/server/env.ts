@@ -11,6 +11,8 @@ export type AppEnv = {
   youtubeApiKey: string;
   ytDlpPath: string;
   storageRoot: string;
+  storageDriver: "local" | "r2";
+  r2: { accountId: string; accessKeyId: string; secretAccessKey: string; bucket: string; endpoint: string };
   appOrigin: string;
   audioSessionTtlMs: number;
 };
@@ -48,6 +50,16 @@ export function getEnv(): AppEnv {
     youtubeApiKey: process.env.YOUTUBE_API_KEY ?? "",
     ytDlpPath: process.env.YTDLP_PATH || "yt-dlp",
     storageRoot: process.env.STORAGE_ROOT ?? "storage",
+    storageDriver: process.env.STORAGE_DRIVER === "r2" ? "r2" : "local",
+    r2: {
+      accountId: process.env.R2_ACCOUNT_ID ?? "",
+      accessKeyId: process.env.R2_ACCESS_KEY_ID ?? "",
+      secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? "",
+      bucket: process.env.R2_BUCKET ?? "",
+      endpoint:
+        process.env.R2_ENDPOINT ||
+        (process.env.R2_ACCOUNT_ID ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : ""),
+    },
     appOrigin: process.env.APP_ORIGIN ?? "http://127.0.0.1:3000",
     audioSessionTtlMs: sessionTtlMs(),
   };

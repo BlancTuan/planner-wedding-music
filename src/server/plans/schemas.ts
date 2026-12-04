@@ -43,7 +43,6 @@ export const cueUpdateBody = z.object({
   responsiblePerson: optionalText(120),
   advisoryTiming: optionalText(200),
   revisionId: id.optional(),
-  listeningApproved: z.boolean().optional(),
   version,
 });
 

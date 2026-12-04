@@ -1,14 +1,64 @@
+x-app: &app
+  build: .
+  image: wedding-music-planner:latest
+  env_file:
+    - path: .env
+      required: false
+  environment: &app-env
+    NODE_ENV: production
+    DATABASE_URL: postgres://wedding:${POSTGRES_PASSWORD:-wedding}@db:5432/wedding_music
+    STORAGE_ROOT: /data/storage
+  volumes:
+    - wedding_music_storage:/data/storage
+
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: wedding
-      POSTGRES_PASSWORD: wedding
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wedding}
       POSTGRES_DB: wedding_music
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
       - wedding_music_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wedding -d wedding_music"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    <<: *app
+    profiles: ["app"]
+    command: ["node", "scripts/migrate.mjs"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    <<: *app
+    profiles: ["app"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    profiles: ["app"]
+    command: ["node_modules/.bin/tsx", "src/worker/index.ts"]
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   wedding_music_pg:
+  wedding_music_storage:

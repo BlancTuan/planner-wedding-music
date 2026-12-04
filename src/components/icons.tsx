@@ -20,6 +20,7 @@ function Base({ children, ...props }: IconProps) {
   );
 }
 
+export const PencilIcon = (p: IconProps) => <Base {...p}><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3z" /><path d="m14.5 7.5 3 3" /></Base>;
 export const PlayIcon = (p: IconProps) => <Base {...p}><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none" /></Base>;
 export const PauseIcon = (p: IconProps) => <Base {...p}><path d="M8 5v14M16 5v14" strokeWidth={2.6} /></Base>;
 export const StopIcon = (p: IconProps) => <Base {...p}><rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor" stroke="none" /></Base>;

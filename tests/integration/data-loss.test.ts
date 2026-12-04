@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deleteAccount, openSession, type SessionUser } from "@/server/auth";
 import { query } from "@/server/db";
 import { createUpload, saveRevision } from "@/server/media/assets";
-import { confirmReadiness, createPlan, getPlan, updatePlan } from "@/server/plans";
+import { createPlan, getPlan, updatePlan } from "@/server/plans";
 import { addPlaylistItem, createPlaylist, getPlaylist, orderPlaylist, updatePlaylist } from "@/server/playlists";
 
 let user: SessionUser;
@@ -128,19 +128,17 @@ describe("plan PATCH keeps fields the request left out", () => {
     expect(cleared.notes).toBe("Ghi chú");
   });
 
-  it("moves a READY plan to NEEDS_REVIEW and marks old packages outdated", async () => {
+  it("returns a legacy READY plan to DRAFT and marks old packages outdated", async () => {
     const plan = await createPlan(user.id, { name: "Cưới Mai", template: "EMPTY" });
-    const ready = await confirmReadiness(user.id, plan.id, plan.version);
-    expect(ready.state).toBe("READY");
+    await query("UPDATE wedding_plans SET state = 'READY' WHERE id = $1", [plan.id]);
     await query(
-      `INSERT INTO handoff_packages (id, plan_id, plan_version, state, is_outdated) VALUES ($1, $2, $3, 'COMPLETED', false)`,
-      [randomUUID(), plan.id, ready.version],
+      `INSERT INTO handoff_packages (id, plan_id, plan_version, package_version, state, is_outdated) VALUES ($1, $2, $3, 1, 'COMPLETED', false)`,
+      [randomUUID(), plan.id, plan.version],
     );
 
-    const edited = await updatePlan(user.id, plan.id, { notes: "Đổi giờ", version: ready.version });
+    const edited = await updatePlan(user.id, plan.id, { notes: "Đổi giờ", version: plan.version });
 
-    expect(edited.state).toBe("NEEDS_REVIEW");
-    expect(edited.listeningApprovedAt).toBeNull();
+    expect(edited.state).toBe("DRAFT");
     const packages = await query<{ isOutdated: boolean }>(`SELECT is_outdated AS "isOutdated" FROM handoff_packages WHERE plan_id = $1`, [plan.id]);
     expect(packages.every((item) => item.isOutdated)).toBe(true);
   });

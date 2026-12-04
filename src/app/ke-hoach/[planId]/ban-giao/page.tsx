@@ -8,12 +8,14 @@ import { PlanNav } from "@/components/plan-nav";
 
 type HandoffPackage = {
   id: string;
-  planVersion: number;
+  packageVersion: number;
   state: string;
   isOutdated: boolean;
   byteSize: number | null;
   createdAt: string;
 };
+
+type BuildIssue = { code: string; message: string; stageId: string; cueId?: string };
 
 const dateFormat = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 
@@ -29,6 +31,7 @@ export default function HandoffPage({ params }: { params: Promise<{ planId: stri
   const [loadError, setLoadError] = useState("");
   const [message, setMessage] = useState("");
   const [buildError, setBuildError] = useState("");
+  const [buildIssues, setBuildIssues] = useState<BuildIssue[]>([]);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -53,14 +56,16 @@ export default function HandoffPage({ params }: { params: Promise<{ planId: stri
     setBusy(true);
     setMessage("");
     setBuildError("");
+    setBuildIssues([]);
     try {
       const response = await fetch(`/api/plans/${planId}/handoff`, { method: "POST" });
       const body = await response.json();
       if (!response.ok) {
         setBuildError(body.error?.message ?? "Chưa tạo được gói.");
+        setBuildIssues(Array.isArray(body.error?.details?.checks) ? body.error.details.checks : []);
         return;
       }
-      setMessage("Gói bàn giao đã sẵn sàng để tải.");
+      setMessage(`Gói bàn giao phiên bản ${body.packageVersion} đã sẵn sàng để tải.`);
       await load();
     } finally {
       setBusy(false);
@@ -72,7 +77,7 @@ export default function HandoffPage({ params }: { params: Promise<{ planId: stri
       <header className="pb-8">
         <Link className="back-link" href={`/ke-hoach/${planId}`}><ArrowLeftIcon className="h-4 w-4" />Về trình tự lễ</Link>
         <h1 className="page-title">Bàn giao</h1>
-        <p className="page-lead">Gói ZIP chứa đúng phiên bản kế hoạch lúc tạo gói. Kế hoạch đổi sau đó thì gói được đánh dấu đã cũ.</p>
+        <p className="page-lead">Gói ZIP chứa đúng nội dung kế hoạch lúc tạo gói. Kế hoạch đổi sau đó thì gói được đánh dấu đã cũ.</p>
       </header>
 
       <PlanNav planId={planId} />
@@ -98,10 +103,19 @@ export default function HandoffPage({ params }: { params: Promise<{ planId: stri
       <div className="mt-4 flex flex-col gap-3">
         {message ? <p className="notice notice-ok" role="status"><CheckIcon />{message}</p> : null}
         {buildError ? (
-          <p className="notice notice-error" role="alert">
-            <AlertIcon />
-            <span>{buildError} <Link className="link" href={`/ke-hoach/${planId}/san-sang`}>Mở trang kiểm tra sẵn sàng</Link></span>
-          </p>
+          <div className="notice notice-error flex-col items-start" role="alert">
+            <p className="flex items-start gap-3"><AlertIcon />{buildError}</p>
+            {buildIssues.length > 0 ? (
+              <ul className="flex w-full flex-col gap-2">
+                {buildIssues.map((issue) => (
+                  <li key={`${issue.code}-${issue.stageId}-${issue.cueId ?? ""}`} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span className="min-w-0 flex-1 basis-48">{issue.message}</span>
+                    <Link className="link inline-flex min-h-[44px] items-center" href={`/ke-hoach/${planId}#stage-${issue.stageId}`}>Mở phần lễ</Link>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -124,8 +138,7 @@ export default function HandoffPage({ params }: { params: Promise<{ planId: stri
           {items?.length === 0 ? (
             <div className="empty">
               <p className="empty-title">Chưa có gói nào.</p>
-              <p className="max-w-measure text-muted">Gói chỉ tạo được khi kế hoạch đã qua kiểm tra và bạn đã xác nhận nghe lại.</p>
-              <Link className="link inline-flex min-h-[44px] items-center" href={`/ke-hoach/${planId}/san-sang`}>Mở kiểm tra sẵn sàng</Link>
+              <p className="max-w-measure text-muted">Bấm Tạo gói ZIP để tạo phiên bản 1. Mỗi lần tạo thành công sẽ tăng thêm một phiên bản.</p>
             </div>
           ) : null}
           {items?.length ? (
@@ -134,7 +147,7 @@ export default function HandoffPage({ params }: { params: Promise<{ planId: stri
                 <li key={item.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 py-4">
                   <PackageIcon className="h-6 w-6 shrink-0 text-muted max-sm:hidden" />
                   <div className="min-w-0 flex-1 basis-48">
-                    <p className="tnum font-serif text-h3">Phiên bản {item.planVersion}</p>
+                    <p className="tnum font-serif text-h3">Phiên bản {item.packageVersion}</p>
                     <p className="tnum mt-1 text-sm text-muted">
                       {dateFormat.format(new Date(item.createdAt))}
                       {item.byteSize ? ` · ${megabytes(item.byteSize)}` : ""}
@@ -144,7 +157,7 @@ export default function HandoffPage({ params }: { params: Promise<{ planId: stri
                     ? <span className="chip chip-warn"><AlertIcon />Đã cũ, kế hoạch đã đổi sau gói này</span>
                     : <span className="chip chip-ok"><CheckIcon />Đúng phiên bản hiện tại</span>}
                   {item.state === "COMPLETED" ? (
-                    <a className="btn btn-secondary btn-sm max-sm:w-full" href={`/api/plans/${planId}/handoff/${item.id}/file`} aria-label={`Tải ZIP phiên bản ${item.planVersion}`}>
+                    <a className="btn btn-secondary btn-sm max-sm:w-full" href={`/api/plans/${planId}/handoff/${item.id}/file`} aria-label={`Tải ZIP phiên bản ${item.packageVersion}`}>
                       <DownloadIcon />Tải ZIP
                     </a>
                   ) : null}

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Hanken_Grotesk, Newsreader } from "next/font/google";
 import { cookies } from "next/headers";
+import { ConfirmProvider } from "@/components/confirm-dialog";
 import { Shell } from "@/components/shell";
 import { userFromToken } from "@/server/auth";
 import "./globals.css";
@@ -37,7 +38,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="vi" className={`${sans.variable} ${serif.variable}`}>
       <body>
-        <Shell user={user}>{children}</Shell>
+        <ConfirmProvider>
+          <Shell user={user}>{children}</Shell>
+        </ConfirmProvider>
       </body>
     </html>
   );

@@ -1,29 +1,28 @@
-export type ReadinessCue = {
+export type ExportCheckCue = {
   id: string;
   revisionId: string | null;
   assetStatus: "READY" | "FAILED" | "MISSING";
   exportState: "NONE" | "QUEUED" | "PROCESSING" | "VERIFYING" | "COMPLETED" | "FAILED" | "CANCELLED";
-  listeningApproved: boolean;
   permission: "PREVIEW_ALLOWED" | "METADATA_ONLY" | "RESTRICTED";
   durationDeltaMs: number | null;
 };
 
-export type ReadinessStage = {
+export type ExportCheckStage = {
   id: string;
   name: string;
   status: "MUSIC_REQUIRED" | "NO_MUSIC" | "SKIPPED";
-  cues: ReadinessCue[];
+  cues: ExportCheckCue[];
 };
 
-export type ReadinessCheck = {
+export type ExportCheck = {
   code: string;
   message: string;
   stageId: string;
   cueId?: string;
 };
 
-export function evaluateReadiness(stages: ReadinessStage[]): ReadinessCheck[] {
-  const checks: ReadinessCheck[] = [];
+export function evaluateExportChecks(stages: ExportCheckStage[]): ExportCheck[] {
+  const checks: ExportCheck[] = [];
   for (const stage of stages) {
     if (stage.status !== "MUSIC_REQUIRED") continue;
     if (stage.cues.length === 0) {
@@ -80,14 +79,6 @@ export function evaluateReadiness(stages: ReadinessStage[]): ReadinessCheck[] {
           message: `Phần "${stage.name}" chưa xuất xong MP3.`,
         });
       }
-      if (!cue.listeningApproved) {
-        checks.push({
-          code: "UNREVIEWED_CUE",
-          stageId: stage.id,
-          cueId: cue.id,
-          message: `Phần "${stage.name}" chưa được nghe và xác nhận.`,
-        });
-      }
       if (cue.durationDeltaMs !== null && Math.abs(cue.durationDeltaMs) > 200) {
         checks.push({
           code: "DURATION_MISMATCH",
@@ -99,15 +90,4 @@ export function evaluateReadiness(stages: ReadinessStage[]): ReadinessCheck[] {
     }
   }
   return checks;
-}
-
-export function invalidateApproval(plan: {
-  state: string;
-  version: number;
-  listeningApprovedAt: string | null;
-}): { state: string; version: number; listeningApprovedAt: null } {
-  if (plan.state !== "READY") {
-    return { state: plan.state, version: plan.version + 1, listeningApprovedAt: null };
-  }
-  return { state: "NEEDS_REVIEW", version: plan.version + 1, listeningApprovedAt: null };
 }

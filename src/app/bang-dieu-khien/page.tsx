@@ -10,7 +10,7 @@ const destinations = [
   ["/thu-vien", "Mở thư viện", "File đã tải, các bản chỉnh đã lưu và MP3 đã xuất."],
   ["/tai-len", "Tải nhạc lên", "Thêm file MP3 hoặc WAV, hoặc xem một liên kết YouTube."],
   ["/danh-sach-phat", "Sắp danh sách phát", "Xếp thứ tự các bản chỉnh cho những phần lễ dài."],
-  ["/ke-hoach", "Lập kế hoạch lễ", "Gán nhạc vào từng phần, kiểm tra sẵn sàng và bàn giao."],
+  ["/ke-hoach", "Lập kế hoạch lễ", "Gán nhạc vào từng phần rồi bàn giao."],
 ] as const;
 
 export default async function DashboardPage() {

@@ -8,7 +8,7 @@ import { deleteAccount, openSession, type SessionUser } from "@/server/auth";
 import { one, query } from "@/server/db";
 import { buildHandoff, getPackage, listPackages, readPackageFile } from "@/server/handoff";
 import { createUpload, saveRevision } from "@/server/media/assets";
-import { addCue, addStage, confirmReadiness, createPlan, deletePlan, getPlan, updateCue, updatePlan } from "@/server/plans";
+import { addCue, addStage, createPlan, deletePlan, getPlan, updateCue, updatePlan } from "@/server/plans";
 import { safePath } from "@/server/storage";
 import { exportNow } from "../helpers/exports";
 
@@ -44,11 +44,9 @@ async function readyPlan(revisionId: string, instruction: string) {
   const cueId = cued.stages[0].cues[0].id;
   const assigned = await updateCue(user.id, plan.id, cueId, {
     responsiblePerson: "Anh Minh",
-    listeningApproved: true,
     version: cued.version,
   });
-  const ready = await confirmReadiness(user.id, plan.id, assigned.version);
-  return { planId: plan.id, version: ready.version };
+  return { planId: plan.id, version: assigned.version };
 }
 
 function unzipEntry(zip: Buffer, entry: string): Buffer {
@@ -78,28 +76,28 @@ afterAll(async () => {
 });
 
 describe("handoff documents", () => {
-  it("writes plan version, date, notes, instruction and responsible person to the CSV", async () => {
+  it("writes package version, date, notes, instruction and responsible person to the CSV", async () => {
     const { revisionId } = await exportedRevision(1500);
-    const { planId, version } = await readyPlan(revisionId, "Khi MC mời cô dâu");
+    const { planId } = await readyPlan(revisionId, "Khi MC mời cô dâu");
 
     const pack = await buildHandoff(user.id, planId);
     const csv = unzipEntry(await readPackageFile(user.id, planId, pack.id), "huong-dan.csv").toString("utf8");
 
-    expect(csv).toContain(`Phiên bản,"${version}"`);
+    expect(csv).toContain(`Phiên bản,"1"`);
     expect(csv).toContain(`Ngày cưới,"2027-05-01"`);
     expect(csv).toContain(`Ghi chú,"Loa chính bên trái sân khấu"`);
     expect(csv).toContain(`"Khi MC mời cô dâu"`);
     expect(csv).toContain(`"Anh Minh"`);
   });
 
-  it("writes plan version, date, notes and responsible person to the PDF", async () => {
+  it("writes package version, date, notes and responsible person to the PDF", async () => {
     const { revisionId } = await exportedRevision(1600);
-    const { planId, version } = await readyPlan(revisionId, "Khi MC mời cô dâu");
+    const { planId } = await readyPlan(revisionId, "Khi MC mời cô dâu");
 
     const pack = await buildHandoff(user.id, planId);
     const text = pdfText(unzipEntry(await readPackageFile(user.id, planId, pack.id), "huong-dan.pdf"));
 
-    expect(text).toContain(`Phiên bản: ${version}`);
+    expect(text).toContain("Phiên bản: 1");
     expect(text).toContain("Ngày cưới: 2027-05-01");
     expect(text).toContain("Ghi chú: Loa chính bên trái sân khấu");
     expect(text).toContain("Người phụ trách: Anh Minh");
@@ -181,7 +179,8 @@ describe("handoff packages", () => {
     if (built.status === "fulfilled") {
       const csv = unzipEntry(await readPackageFile(user.id, planId, built.value.id), "huong-dan.csv").toString("utf8");
       expect(built.value.planVersion).toBe(version);
-      expect(csv).toContain(`Phiên bản,"${version}"`);
+      expect(built.value.packageVersion).toBe(1);
+      expect(csv).toContain(`Phiên bản,"1"`);
       expect(csv).toContain(`Ghi chú,"Loa chính bên trái sân khấu"`);
     } else {
       expect(built.reason).toMatchObject({ status: 422 });

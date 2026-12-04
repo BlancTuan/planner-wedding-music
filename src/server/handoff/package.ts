@@ -29,3 +29,7 @@ export function requiredPackageEntries(
 export function packageIsOutdated(packagePlanVersion: number, currentPlanVersion: number): boolean {
   return packagePlanVersion !== currentPlanVersion;
 }
+
+export function packageFileName(packageVersion: number): string {
+  return `ban-giao-v${packageVersion}.zip`;
+}

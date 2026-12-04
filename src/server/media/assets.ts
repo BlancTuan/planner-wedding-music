@@ -11,9 +11,31 @@ import { REVISION_NAME_MAX, validateRevision } from "@/server/media/revision-rul
 import { renderRevisionMp3 } from "@/server/media/export-mp3";
 import { getPublishedTrack } from "@/server/catalog";
 import { deletionBlocked, quotaDecision } from "@/server/storage/quota";
-import { newKey, readStorage, removeStorage, safePath, writeStorage } from "@/server/storage";
+import {
+  ensureLocal,
+  newKey,
+  newNamedKey,
+  publishStorage,
+  readStorage,
+  removeStorage,
+  safePath,
+  writeStorage,
+} from "@/server/storage";
+import { buildFileName, stripExtension } from "@/server/storage/naming";
 
 const PROCESSING_VERSION = 1;
+
+async function namedKeyFor(folder: string, userId: string, songName: string, extension: string) {
+  const owner = await one<{ displayName: string; role: string }>(
+    `SELECT display_name AS "displayName", role FROM users WHERE id = $1`,
+    [userId],
+  );
+  if (!owner) throw new AppError(401, "UNAUTHENTICATED", "Bạn cần đăng nhập.");
+  return newNamedKey(
+    folder,
+    buildFileName({ username: owner.displayName, isAdmin: owner.role === "ADMIN", songName, extension }),
+  );
+}
 
 export async function createUpload(input: {
   userId: string;
@@ -71,7 +93,12 @@ export async function processUploadJob(jobId: string) {
     return getUploadJob(jobId);
   }
   const extension = probed.format === "MP3" ? ".mp3" : ".wav";
-  const storageKey = newKey("source-audio", extension);
+  const storageKey = await namedKeyFor(
+    "source-audio",
+    job.ownerUserId,
+    stripExtension(job.originalFilename ?? ""),
+    extension,
+  );
   const bytes = await readStorage(job.tempStorageKey);
   await writeStorage(storageKey, bytes);
   await removeStorage(job.tempStorageKey);
@@ -340,6 +367,178 @@ export async function saveRevision(input: {
   return revision;
 }
 
+export async function revisionUsage(userId: string, revisionId: string) {
+  await getRevision(userId, revisionId);
+  const plans = await query<{ id: string; name: string }>(
+    `SELECT DISTINCT p.id, p.name FROM music_cues c
+     JOIN wedding_stages s ON s.id = c.stage_id
+     JOIN wedding_plans p ON p.id = s.plan_id
+     WHERE c.revision_id = $1`,
+    [revisionId],
+  );
+  const playlists = await query<{ id: string; name: string }>(
+    `SELECT DISTINCT pl.id, pl.name FROM playlist_items i
+     JOIN playlists pl ON pl.id = i.playlist_id
+     WHERE i.revision_id = $1`,
+    [revisionId],
+  );
+  const counts = await one<{ cues: string; items: string }>(
+    `SELECT (SELECT count(*) FROM music_cues WHERE revision_id = $1)::text AS cues,
+            (SELECT count(*) FROM playlist_items WHERE revision_id = $1)::text AS items`,
+    [revisionId],
+  );
+  return {
+    plans,
+    playlists,
+    uses: Number(counts?.cues ?? 0) + Number(counts?.items ?? 0),
+  };
+}
+
+export async function updateRevision(input: {
+  userId: string;
+  revisionId: string;
+  trimStartMs: number;
+  trimEndMs: number;
+  fadeInMs: number;
+  fadeOutMs: number;
+  gainDb: number;
+  name?: string | null;
+}) {
+  const current = await getRevision(input.userId, input.revisionId);
+  const asset = await getOwnedAsset(input.userId, current.assetId);
+  if (asset.status !== "READY" || asset.durationMs === null) {
+    throw new AppError(422, "ASSET_NOT_READY", "Nguồn nhạc chưa sẵn sàng để sửa.");
+  }
+  const problem = validateRevision(input, asset.durationMs);
+  if (problem) throw new AppError(422, problem, "Thông số cắt nhạc không hợp lệ.");
+  const name = input.name === undefined ? current.name : input.name?.trim() || null;
+  if (name && name.length > REVISION_NAME_MAX) {
+    throw new AppError(422, "NAME_TOO_LONG", `Tên bản chỉnh tối đa ${REVISION_NAME_MAX} ký tự.`);
+  }
+  const previous = await one<{ id: string }>(
+    `SELECT id FROM export_artifacts
+     WHERE revision_id = $1 AND owner_user_id = $2 AND state = 'COMPLETED' AND storage_key IS NOT NULL LIMIT 1`,
+    [input.revisionId, input.userId],
+  );
+  let rendered: { key: string; durationMs: number; byteSize: number } | null = null;
+  if (previous) {
+    const key = await namedKeyFor(
+      "exports",
+      input.userId,
+      name ?? stripExtension(asset.originalFilename ?? ""),
+      ".mp3",
+    );
+    try {
+      await mkdir(path.dirname(safePath(key)), { recursive: true });
+      const result = await renderRevisionMp3({
+        sourcePath: await ensureLocal(asset.storageKey),
+        outputPath: safePath(key),
+        trimStartMs: input.trimStartMs,
+        trimEndMs: input.trimEndMs,
+        fadeInMs: input.fadeInMs,
+        fadeOutMs: input.fadeOutMs,
+        gainDb: input.gainDb,
+      });
+      const expected = input.trimEndMs - input.trimStartMs;
+      if (result.codec !== "mp3" || Math.abs(result.durationMs - expected) > 200) {
+        throw new AppError(422, "VERIFY_FAILED", "Không tạo được bản MP3 mới. Bản cắt cũ được giữ nguyên.");
+      }
+      await publishStorage(key);
+      rendered = { key, durationMs: result.durationMs, byteSize: (await stat(safePath(key))).size };
+    } catch (error) {
+      await removeStorage(key).catch(() => undefined);
+      if (error instanceof AppError) throw error;
+      console.error(error);
+      throw new AppError(422, "RENDER_FAILED", "Không tạo được bản MP3 mới. Bản cắt cũ được giữ nguyên.");
+    }
+  }
+  let obsolete: string[] = [];
+  try {
+    const outcome = await withUserLock(input.userId, async (client, user) => {
+      const locked = await client.query(
+        `SELECT id FROM audio_revisions WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`,
+        [input.revisionId, input.userId],
+      );
+      if (!locked.rows[0]) throw new AppError(404, "NOT_FOUND", "Không thấy bản chỉnh.");
+      const active = await client.query(
+        `SELECT 1 FROM export_artifacts WHERE revision_id = $1 AND state IN ('QUEUED', 'PROCESSING', 'VERIFYING') LIMIT 1`,
+        [input.revisionId],
+      );
+      if (active.rows[0]) {
+        throw new AppError(409, "EXPORT_IN_PROGRESS", "Bản cắt đang xuất MP3. Hãy huỷ hoặc đợi xuất xong rồi sửa.");
+      }
+      const old = await client.query<{ storageKey: string | null; byteSize: string | null; state: string }>(
+        `SELECT storage_key AS "storageKey", byte_size::text AS "byteSize", state
+         FROM export_artifacts WHERE revision_id = $1`,
+        [input.revisionId],
+      );
+      obsolete = old.rows.flatMap((row) => (rendered && row.storageKey ? [row.storageKey] : []));
+      const freed = rendered
+        ? old.rows.reduce((sum, row) => sum + (row.state === "COMPLETED" ? Number(row.byteSize ?? 0) : 0), 0)
+        : 0;
+      if (rendered && quotaDecision(user.used - freed, user.quota, rendered.byteSize)) {
+        throw new AppError(413, "QUOTA_EXCEEDED", "Bản MP3 mới vượt quá dung lượng còn lại.");
+      }
+      const updated = await client.query(
+        `UPDATE audio_revisions
+         SET trim_start_ms = $2, trim_end_ms = $3, fade_in_ms = $4, fade_out_ms = $5, gain_db = $6,
+             processing_version = $7, name = $8
+         WHERE id = $1
+         RETURNING id, asset_id AS "assetId", name, trim_start_ms AS "trimStartMs", trim_end_ms AS "trimEndMs",
+           fade_in_ms AS "fadeInMs", fade_out_ms AS "fadeOutMs", gain_db AS "gainDb",
+           processing_version AS "processingVersion", created_at AS "createdAt"`,
+        [
+          input.revisionId,
+          input.trimStartMs,
+          input.trimEndMs,
+          input.fadeInMs,
+          input.fadeOutMs,
+          input.gainDb,
+          PROCESSING_VERSION,
+          name,
+        ],
+      );
+      let exportRow: { id: string; state: string; durationMs: number } | null = null;
+      if (rendered) {
+        await client.query(`DELETE FROM export_artifacts WHERE revision_id = $1`, [input.revisionId]);
+        const exportId = randomUUID();
+        await client.query(
+          `INSERT INTO export_artifacts (id, revision_id, owner_user_id, state, progress, storage_key, duration_ms, byte_size, idempotency_key)
+           VALUES ($1, $2, $3, 'COMPLETED', 100, $4, $5, $6, $7)`,
+          [exportId, input.revisionId, input.userId, rendered.key, rendered.durationMs, rendered.byteSize, `edit-${exportId}`],
+        );
+        await client.query(`UPDATE users SET storage_used_bytes = GREATEST(0, storage_used_bytes - $2 + $3) WHERE id = $1`, [
+          input.userId,
+          freed,
+          rendered.byteSize,
+        ]);
+        exportRow = { id: exportId, state: "COMPLETED", durationMs: rendered.durationMs };
+      }
+      const plans = await client.query<{ id: string }>(
+        `UPDATE wedding_plans SET
+           state = CASE WHEN state = 'ARCHIVED' THEN 'ARCHIVED' ELSE 'DRAFT' END,
+           version = version + 1, updated_at = now()
+         WHERE owner_user_id = $2 AND id IN (
+           SELECT s.plan_id FROM music_cues c JOIN wedding_stages s ON s.id = c.stage_id WHERE c.revision_id = $1
+         )
+         RETURNING id`,
+        [input.revisionId, input.userId],
+      );
+      if (plans.rows.length > 0) {
+        await client.query(`UPDATE handoff_packages SET is_outdated = true WHERE plan_id = ANY($1::uuid[])`, [
+          plans.rows.map((row) => row.id),
+        ]);
+      }
+      return { revision: updated.rows[0], export: exportRow };
+    });
+    await Promise.all(obsolete.map((key) => removeStorage(key).catch(() => undefined)));
+    return outcome;
+  } catch (error) {
+    if (rendered) await removeStorage(rendered.key).catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function listRevisions(userId: string, assetId: string) {
   await getOwnedAsset(userId, assetId);
   return query(
@@ -542,6 +741,8 @@ async function runExport(exportId: string, alreadyClaimed: boolean, controller: 
     revisionId: string;
     ownerUserId: string;
     storageKey: string;
+    revisionName: string | null;
+    originalFilename: string | null;
     trimStartMs: number;
     trimEndMs: number;
     fadeInMs: number;
@@ -549,7 +750,7 @@ async function runExport(exportId: string, alreadyClaimed: boolean, controller: 
     gainDb: string;
   }>(
     `SELECT e.id, e.state, e.revision_id AS "revisionId", e.owner_user_id AS "ownerUserId", a.storage_key AS "storageKey",
-      r.trim_start_ms AS "trimStartMs", r.trim_end_ms AS "trimEndMs", r.fade_in_ms AS "fadeInMs",
+      r.name AS "revisionName", a.original_filename AS "originalFilename", r.trim_start_ms AS "trimStartMs", r.trim_end_ms AS "trimEndMs", r.fade_in_ms AS "fadeInMs",
       r.fade_out_ms AS "fadeOutMs", r.gain_db::text AS "gainDb"
      FROM export_artifacts e
      JOIN audio_revisions r ON r.id = e.revision_id
@@ -571,7 +772,12 @@ async function runExport(exportId: string, alreadyClaimed: boolean, controller: 
   } else if (artifact.state !== "PROCESSING") {
     return getExport(artifact.ownerUserId, exportId);
   }
-  const outputKey = newKey("exports", ".mp3");
+  const outputKey = await namedKeyFor(
+    "exports",
+    artifact.ownerUserId,
+    artifact.revisionName ?? stripExtension(artifact.originalFilename ?? ""),
+    ".mp3",
+  );
   const watcher = setInterval(() => {
     void one<{ state: string }>("SELECT state FROM export_artifacts WHERE id = $1", [exportId])
       .then((row) => {
@@ -583,7 +789,7 @@ async function runExport(exportId: string, alreadyClaimed: boolean, controller: 
   try {
     await mkdir(path.dirname(safePath(outputKey)), { recursive: true });
     const rendered = await renderRevisionMp3({
-      sourcePath: safePath(artifact.storageKey),
+      sourcePath: await ensureLocal(artifact.storageKey),
       outputPath: safePath(outputKey),
       trimStartMs: artifact.trimStartMs,
       trimEndMs: artifact.trimEndMs,
@@ -606,6 +812,7 @@ async function runExport(exportId: string, alreadyClaimed: boolean, controller: 
         [exportId],
       );
     } else {
+      await publishStorage(outputKey);
       const { size } = await stat(safePath(outputKey));
       kept = await completeExport(exportId, artifact.ownerUserId, outputKey, rendered.durationMs, size);
     }
@@ -679,6 +886,10 @@ export async function latestExport(userId: string, revisionId: string) {
 }
 
 export async function exportFile(userId: string, exportId: string) {
+  return (await exportDownload(userId, exportId)).bytes;
+}
+
+export async function exportDownload(userId: string, exportId: string) {
   const artifact = await one<{ state: string; storageKey: string | null }>(
     `SELECT state, storage_key AS "storageKey" FROM export_artifacts WHERE id = $1 AND owner_user_id = $2`,
     [exportId, userId],
@@ -687,7 +898,9 @@ export async function exportFile(userId: string, exportId: string) {
   if (artifact.state !== "COMPLETED" || !artifact.storageKey) {
     throw new AppError(409, "NOT_READY", "Bản MP3 chưa sẵn sàng.");
   }
-  return readStorage(artifact.storageKey);
+  const base = path.posix.basename(artifact.storageKey);
+  const legacy = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mp3$/i.test(base);
+  return { bytes: await readStorage(artifact.storageKey), fileName: legacy ? `ban-nhac-${exportId}.mp3` : base };
 }
 
 export async function cancelExport(userId: string, exportId: string) {
@@ -944,7 +1157,12 @@ export async function saveCatalogTrackToLibrary(input: { userId: string; trackId
     [track.assetId],
   );
   const bytes = await readStorage(source.storageKey);
-  const storageKey = newKey("source-audio", source.mediaFormat === "MP3" ? ".mp3" : ".wav");
+  const storageKey = await namedKeyFor(
+    "source-audio",
+    input.userId,
+    track.title,
+    source.mediaFormat === "MP3" ? ".mp3" : ".wav",
+  );
   const waveKey = newKey("waveforms", ".json");
   await writeStorage(storageKey, bytes);
   let bucketCount = wave?.bucketCount ?? 0;
@@ -1020,6 +1238,7 @@ export async function registerReadyAsset(input: {
   userId: string;
   sourceType: "UPLOAD" | "YOUTUBE" | "CATALOG";
   filename: string;
+  songName?: string;
   bytes: Buffer;
   youtubeVideoId?: string | null;
 }) {
@@ -1040,7 +1259,12 @@ export async function registerReadyAsset(input: {
     throw new AppError(422, probed.code, "Không đọc được tệp nhạc.");
   }
   const extension = probed.format === "MP3" ? ".mp3" : ".wav";
-  const storageKey = newKey("source-audio", extension);
+  const storageKey = await namedKeyFor(
+    "source-audio",
+    input.userId,
+    input.songName ?? stripExtension(input.filename),
+    extension,
+  );
   await writeStorage(storageKey, input.bytes);
   await removeStorage(tempKey);
   const assetId = randomUUID();

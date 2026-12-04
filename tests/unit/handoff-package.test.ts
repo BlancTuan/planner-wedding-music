@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignExportNames, packageIsOutdated, requiredPackageEntries } from "@/server/handoff/package";
+import { assignExportNames, packageFileName, packageIsOutdated, requiredPackageEntries } from "@/server/handoff/package";
 
 describe("handoff package", () => {
   it("skips excluded stages and avoids duplicate file names", () => {
@@ -17,5 +17,10 @@ describe("handoff package", () => {
   it("marks a package outdated when the plan version changes", () => {
     expect(packageIsOutdated(4, 4)).toBe(false);
     expect(packageIsOutdated(4, 5)).toBe(true);
+  });
+
+  it("puts the package version in the ZIP file name", () => {
+    expect(packageFileName(1)).toBe("ban-giao-v1.zip");
+    expect(packageFileName(12)).toBe("ban-giao-v12.zip");
   });
 });

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useConfirm } from "@/components/confirm-dialog";
 import { clock } from "@/components/format";
 import { AlertIcon, ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, PlusIcon, TrashIcon } from "@/components/icons";
 
@@ -15,6 +16,7 @@ type LibraryAsset = {
 type RevisionOption = { id: string; label: string; name: string; range: string };
 
 export default function PlaylistDetailPage({ params }: { params: Promise<{ playlistId: string }> }) {
+  const confirm = useConfirm();
   const [playlistId, setPlaylistId] = useState("");
   const [name, setName] = useState("");
   const [version, setVersion] = useState(1);
@@ -191,7 +193,14 @@ export default function PlaylistDetailPage({ params }: { params: Promise<{ playl
                         disabled={busy}
                         aria-label={`Gỡ khỏi danh sách: ${label}`}
                         title="Gỡ khỏi danh sách"
-                        onClick={() => void send({ action: "remove-item", itemId: item.id, version }, "Không gỡ được bài.")}
+                        onClick={async () => {
+                          const approved = await confirm({
+                            title: `Gỡ "${label}" khỏi danh sách?`,
+                            message: "Bài sẽ bị gỡ khỏi danh sách phát. File nhạc trong thư viện vẫn còn.",
+                            confirmLabel: "Gỡ bài",
+                          });
+                          if (approved) void send({ action: "remove-item", itemId: item.id, version }, "Không gỡ được bài.");
+                        }}
                       >
                         <TrashIcon />
                       </button>

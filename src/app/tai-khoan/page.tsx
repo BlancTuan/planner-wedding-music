@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useConfirm } from "@/components/confirm-dialog";
 import { megabytes, percent } from "@/components/format";
 import { AlertIcon, TrashIcon, UserIcon } from "@/components/icons";
 
 const roleLabels: Record<string, string> = { ADMIN: "Quản trị viên", USER: "Người dùng" };
 
 export default function AccountPage() {
+  const confirm = useConfirm();
   const [user, setUser] = useState<{ displayName: string; email: string | null; role: string; version: number; storageUsedBytes: string; storageQuotaBytes: string } | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,7 +92,12 @@ export default function AccountPage() {
             Xoá tài khoản và toàn bộ dữ liệu riêng của bạn. Việc này không hoàn tác được.
           </p>
           <button className="btn btn-danger max-sm:w-full" type="button" disabled={busy} aria-busy={busy} onClick={async () => {
-            if (!window.confirm("Xoá tài khoản và dữ liệu riêng?")) return;
+            const approved = await confirm({
+              title: "Xoá tài khoản?",
+              message: "Tài khoản và toàn bộ dữ liệu riêng của bạn sẽ bị xoá. Thao tác này không hoàn tác được.",
+              confirmLabel: "Xoá tài khoản",
+            });
+            if (!approved) return;
             setBusy(true);
             setMessage("");
             try {

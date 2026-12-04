@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { useConfirm } from "@/components/confirm-dialog";
 import { AlertIcon, TrashIcon } from "@/components/icons";
 import { PlanStateChip, weddingDateLabel } from "@/components/plan-nav";
 
@@ -9,6 +10,7 @@ type PlanItem = { id: string; name: string; state: string; version?: number; wed
 type Template = "VIETNAMESE_SUGGESTED" | "EMPTY";
 
 export default function PlansPage() {
+  const confirm = useConfirm();
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState("");
   const [items, setItems] = useState<PlanItem[] | null>(null);
@@ -42,7 +44,12 @@ export default function PlansPage() {
 
   async function remove(item: PlanItem) {
     if (item.version === undefined) return;
-    if (!window.confirm(`Xoá kế hoạch "${item.name}"? Thao tác này không hoàn tác được.`)) return;
+    const approved = await confirm({
+      title: `Xoá kế hoạch "${item.name}"?`,
+      message: "Toàn bộ phần lễ và điểm nhạc trong kế hoạch sẽ bị xoá. Thao tác này không hoàn tác được.",
+      confirmLabel: "Xoá kế hoạch",
+    });
+    if (!approved) return;
     setDeletingId(item.id);
     setDeleteError("");
     try {

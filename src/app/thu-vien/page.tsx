@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useConfirm } from "@/components/confirm-dialog";
 import { ExportControl, type ExportJob } from "@/components/export-control";
 import { clock, megabytes, percent } from "@/components/format";
 import {
@@ -76,6 +77,7 @@ const skeletonRows = (
 );
 
 export default function LibraryPage() {
+  const confirm = useConfirm();
   const [items, setItems] = useState<Asset[] | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [q, setQ] = useState("");
@@ -111,7 +113,12 @@ export default function LibraryPage() {
   }, [load]);
 
   async function remove(asset: Asset) {
-    if (!window.confirm(`Xoá "${asset.originalFilename || "bản nhạc"}" cùng mọi bản chỉnh và MP3 của nó?`)) return;
+    const approved = await confirm({
+      title: `Xoá "${asset.originalFilename || "bản nhạc"}"?`,
+      message: "Bản nhạc cùng mọi bản chỉnh và MP3 đã xuất của nó sẽ bị xoá. Thao tác này không hoàn tác được.",
+      confirmLabel: "Xoá bản nhạc",
+    });
+    if (!approved) return;
     setMessage("");
     const response = await fetch(`/api/assets/${asset.id}`, { method: "DELETE" });
     if (response.ok) {
@@ -129,7 +136,12 @@ export default function LibraryPage() {
 
   async function removeRevision(revision: Revision) {
     const label = revision.name || `bản chỉnh lúc ${formatDate(revision.createdAt)}`;
-    if (!window.confirm(`Xoá "${label}" cùng MP3 đã xuất của nó? File gốc vẫn được giữ.`)) return;
+    const approved = await confirm({
+      title: `Xoá "${label}"?`,
+      message: "Bản chỉnh cùng MP3 đã xuất của nó sẽ bị xoá. File gốc vẫn được giữ.",
+      confirmLabel: "Xoá bản chỉnh",
+    });
+    if (!approved) return;
     setMessage("");
     try {
       const response = await fetch(`/api/revisions/${revision.id}`, { method: "DELETE" });

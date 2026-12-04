@@ -25,6 +25,10 @@ Owner: Spec Kit
 Owner: design-taste-frontend
 - Visual design, layout, typography and responsive design.
 - Do not change business logic or API contracts.
+- ui-ux-pro-max (supporting): design intelligence before building. Palette, style, font pairing, UX and accessibility guidelines, via `.agents/skills/ui-ux-pro-max/scripts/search.py`.
+- Order: ui-ux-pro-max proposes the direction, design-taste-frontend decides and implements, then its finish gate verifies.
+- When the two disagree, design-taste-frontend wins.
+- Existing `docs/design/design-system.md` wins over any generated palette or font. Do not use `--persist` or overwrite design docs without approval.
 
 ## Backend API
 Owner: api-and-interface-design

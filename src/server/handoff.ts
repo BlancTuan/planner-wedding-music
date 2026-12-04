@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { finished } from "node:stream/promises";
 import archiver from "archiver";
+import type { PoolClient } from "pg";
 import PDFDocument from "pdfkit";
 import { getPool, one, query } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { assignExportNames, packageIsOutdated } from "@/server/handoff/package";
 import { probeAudioFile } from "@/server/media/probe";
-import { getPlan, readinessForPlan } from "@/server/plans";
-import { newKey, removeStorage, safePath } from "@/server/storage";
+import { exportChecksForPlan, getPlan } from "@/server/plans";
+import { ensureLocal, newKey, publishStorage, readStorage, removeStorage, safePath } from "@/server/storage";
 
 type PlanHeader = {
   name: string;
@@ -30,20 +31,27 @@ type Entry = {
 };
 
 export async function buildHandoff(userId: string, planId: string) {
+  const owned = await one("SELECT id FROM wedding_plans WHERE id = $1 AND owner_user_id = $2", [planId, userId]);
+  if (!owned) throw new AppError(404, "NOT_FOUND", "Không thấy kế hoạch.");
   const client = await getPool().connect();
   const zipKey = newKey("packages", ".zip");
+  const lockKey = `handoff-package:${planId}`;
   let committed = false;
+  let locked = false;
+  let discard = false;
   try {
+    await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [lockKey]);
+    locked = true;
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
-    const locked = await client.query(
+    const shared = await client.query(
       "SELECT id FROM wedding_plans WHERE id = $1 AND owner_user_id = $2 FOR SHARE",
       [planId, userId],
     );
-    if (!locked.rowCount) throw new AppError(404, "NOT_FOUND", "Không thấy kế hoạch.");
+    if (!shared.rowCount) throw new AppError(404, "NOT_FOUND", "Không thấy kế hoạch.");
     const plan = await getPlan(userId, planId, client);
-    if (plan.state !== "READY") throw new AppError(422, "NOT_READY", "Chỉ xuất gói khi kế hoạch đang sẵn sàng.");
-    const report = await readinessForPlan(userId, planId, client);
+    const report = await exportChecksForPlan(userId, planId, client);
     if (report.checks.length > 0) throw new AppError(422, "NOT_READY", "Kế hoạch còn mục chưa đạt.", { checks: report.checks });
+    const packageVersion = await nextPackageVersion(client, planId);
     const included = plan.stages.filter((stage) => stage.status === "MUSIC_REQUIRED");
     const cues = included.flatMap((stage) => stage.cues.map((cue) => ({ ...cue, stageName: stage.name })));
     const files = [];
@@ -64,7 +72,7 @@ export async function buildHandoff(userId: string, planId: string) {
     const entries = files.map((file, index) => ({ ...file, fileName: names[index] }));
     const header: PlanHeader = {
       name: plan.name,
-      version: plan.version,
+      version: packageVersion,
       weddingDate: plan.weddingDate,
       timeZone: plan.timeZone,
       notes: plan.notes,
@@ -72,6 +80,7 @@ export async function buildHandoff(userId: string, planId: string) {
     const pdf = await renderPdf(header, entries);
     const csv = renderCsv(header, entries);
     await writeZip(safePath(zipKey), entries, pdf, csv);
+    await publishStorage(zipKey);
     const { size } = await stat(safePath(zipKey));
     const charged = await client.query(
       `UPDATE users SET storage_used_bytes = storage_used_bytes + $2
@@ -81,25 +90,38 @@ export async function buildHandoff(userId: string, planId: string) {
     if (!charged.rowCount) throw new AppError(413, "QUOTA_EXCEEDED", "Gói bàn giao vượt quá dung lượng còn lại.");
     const id = randomUUID();
     await client.query(
-      `INSERT INTO handoff_packages (id, plan_id, plan_version, state, storage_key, is_outdated, byte_size)
-       VALUES ($1, $2, $3, 'COMPLETED', $4, false, $5)`,
-      [id, planId, plan.version, zipKey, size],
+      `INSERT INTO handoff_packages (id, plan_id, plan_version, package_version, state, storage_key, is_outdated, byte_size)
+       VALUES ($1, $2, $3, $4, 'COMPLETED', $5, false, $6)`,
+      [id, planId, plan.version, packageVersion, zipKey, size],
     );
     await client.query("COMMIT");
     committed = true;
     return getPackage(userId, planId, id);
   } catch (error) {
-    if (!committed) await client.query("ROLLBACK");
+    if (!committed) await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   } finally {
-    client.release();
+    if (locked) {
+      await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lockKey]).catch(() => {
+        discard = true;
+      });
+    }
+    client.release(discard);
     if (!committed) await removeStorage(zipKey).catch(() => undefined);
   }
 }
 
+async function nextPackageVersion(client: PoolClient, planId: string): Promise<number> {
+  const result = await client.query<{ next: number }>(
+    "SELECT coalesce(max(package_version), 0) + 1 AS next FROM handoff_packages WHERE plan_id = $1",
+    [planId],
+  );
+  return result.rows[0].next;
+}
+
 async function playableMp3(storageKey: string): Promise<boolean> {
   try {
-    const probed = await probeAudioFile(safePath(storageKey));
+    const probed = await probeAudioFile(await ensureLocal(storageKey));
     return probed.ok && probed.format === "MP3";
   } catch {
     return false;
@@ -113,6 +135,7 @@ async function writeZip(
   csv: string,
 ) {
   await mkdir(path.dirname(destination), { recursive: true });
+  const sources = await Promise.all(entries.map((entry) => ensureLocal(entry.storageKey)));
   const output = createWriteStream(destination);
   const archive = archiver("zip", { zlib: { level: 9 } });
   const failed = new Promise<never>((_, reject) => {
@@ -123,9 +146,9 @@ async function writeZip(
   archive.pipe(output);
   archive.append(pdf, { name: "huong-dan.pdf" });
   archive.append(csv, { name: "huong-dan.csv" });
-  for (const entry of entries) {
-    archive.file(safePath(entry.storageKey), { name: entry.fileName });
-  }
+  entries.forEach((entry, index) => {
+    archive.file(sources[index], { name: entry.fileName });
+  });
   try {
     await Promise.race([Promise.all([archive.finalize(), done]), failed]);
   } catch (error) {
@@ -199,6 +222,7 @@ async function renderPdf(plan: PlanHeader, entries: Entry[]) {
 type PackageRow = {
   id: string;
   planVersion: number;
+  packageVersion: number;
   state: string;
   storageKey: string | null;
   isOutdated: boolean;
@@ -206,13 +230,13 @@ type PackageRow = {
   createdAt: string;
 };
 
-const PACKAGE_COLUMNS = `id, plan_version AS "planVersion", state, storage_key AS "storageKey", is_outdated AS "isOutdated",
+const PACKAGE_COLUMNS = `id, plan_version AS "planVersion", package_version AS "packageVersion", state, storage_key AS "storageKey", is_outdated AS "isOutdated",
   byte_size::float8 AS "byteSize", created_at AS "createdAt"`;
 
 export async function listPackages(userId: string, planId: string) {
   const plan = await getPlan(userId, planId);
   const rows = await query<PackageRow>(
-    `SELECT ${PACKAGE_COLUMNS} FROM handoff_packages WHERE plan_id = $1 ORDER BY created_at DESC, id DESC`,
+    `SELECT ${PACKAGE_COLUMNS} FROM handoff_packages WHERE plan_id = $1 ORDER BY package_version DESC`,
     [planId],
   );
   return rows.map(({ storageKey: _storageKey, ...item }) => ({
@@ -232,10 +256,14 @@ export async function getPackage(userId: string, planId: string, packageId: stri
 }
 
 export async function readPackageFile(userId: string, planId: string, packageId: string) {
+  return (await readPackage(userId, planId, packageId)).bytes;
+}
+
+export async function readPackage(userId: string, planId: string, packageId: string) {
   const item = await getPackage(userId, planId, packageId);
   if (!item.storageKey || item.state !== "COMPLETED") throw new AppError(409, "NOT_READY", "Gói chưa hoàn tất.");
   try {
-    return await readFile(safePath(item.storageKey));
+    return { bytes: await readStorage(item.storageKey), packageVersion: item.packageVersion };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       throw new AppError(404, "PACKAGE_FILE_MISSING", "Tệp gói bàn giao không còn, hãy tạo gói mới.");

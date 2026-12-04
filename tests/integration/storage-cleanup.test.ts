@@ -8,7 +8,7 @@ import { deleteAccount, openSession, type SessionUser } from "@/server/auth";
 import { one, query } from "@/server/db";
 import { buildHandoff } from "@/server/handoff";
 import { createUpload, deleteAsset, saveRevision } from "@/server/media/assets";
-import { addCue, addStage, confirmReadiness, createPlan, deletePlan, updateCue } from "@/server/plans";
+import { addCue, addStage, createPlan, deletePlan } from "@/server/plans";
 import { safePath } from "@/server/storage";
 import { exportNow } from "../helpers/exports";
 
@@ -55,10 +55,8 @@ async function readyPlanWithPackage(user: SessionUser, revisionId: string) {
   const plan = await createPlan(user.id, { name: `Lễ ${randomUUID().slice(0, 6)}`, template: "EMPTY" });
   const staged = await addStage(user.id, plan.id, "Lối vào", plan.version);
   const cued = await addCue(user.id, plan.id, staged.stages[0].id, { revisionId, instruction: "Phát", version: staged.version });
-  const approved = await updateCue(user.id, plan.id, cued.stages[0].cues[0].id, { listeningApproved: true, version: cued.version });
-  const ready = await confirmReadiness(user.id, plan.id, approved.version);
   await buildHandoff(user.id, plan.id);
-  return { planId: plan.id, version: ready.version };
+  return { planId: plan.id, version: cued.version };
 }
 
 async function ownedFiles(userId: string): Promise<string[]> {

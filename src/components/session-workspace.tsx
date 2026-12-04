@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useConfirm } from "@/components/confirm-dialog";
 import { clock } from "@/components/format";
 import {
   AlertIcon,
@@ -71,6 +72,7 @@ function clampSegment(segments: AudioSegment[], index: number, startMs: number, 
 }
 
 export function SessionWorkspace({ initial, focusUpload }: { initial: SessionView; focusUpload: boolean }) {
+  const confirm = useConfirm();
   const [session, setSession] = useState(initial);
   const [edits, setEdits] = useState<AudioEdits>(initial.edits);
   const [history, setHistory] = useState<AudioEdits[]>([]);
@@ -553,6 +555,12 @@ export function SessionWorkspace({ initial, focusUpload }: { initial: SessionVie
   }
 
   async function endSession() {
+    const approved = await confirm({
+      title: "Kết thúc phiên sửa?",
+      message: "File tạm trên máy chủ sẽ bị xoá. File bạn đã tải về máy vẫn còn.",
+      confirmLabel: "Kết thúc phiên",
+    });
+    if (!approved) return;
     await fetch(`/api/audio/sessions/${session.id}`, { method: "DELETE" });
     setExpired(true);
   }

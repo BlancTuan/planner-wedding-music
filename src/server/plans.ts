@@ -4,7 +4,7 @@ import { getPool, one, query } from "@/server/db";
 import { AppError } from "@/server/errors";
 import { versionsConflict } from "@/server/concurrency";
 import { getPlaylist } from "@/server/playlists";
-import { evaluateReadiness, type ReadinessCue, type ReadinessStage } from "@/server/readiness";
+import { evaluateExportChecks, type ExportCheckCue, type ExportCheckStage } from "@/server/handoff/checks";
 import { snapshotPlaylist } from "@/server/plans/snapshot";
 import { removeStorage } from "@/server/storage";
 
@@ -74,10 +74,8 @@ export async function getPlan(userId: string, planId: string, client?: PoolClien
     notes: string | null;
     state: string;
     version: number;
-    listeningApprovedAt: string | null;
   }>(
-    `SELECT id, name, to_char(wedding_date, 'YYYY-MM-DD') AS "weddingDate", location, time_zone AS "timeZone", notes, state, version,
-      listening_approved_at AS "listeningApprovedAt"
+    `SELECT id, name, to_char(wedding_date, 'YYYY-MM-DD') AS "weddingDate", location, time_zone AS "timeZone", notes, state, version
      FROM wedding_plans WHERE id = $1 AND owner_user_id = $2`,
     [planId, userId],
   );
@@ -105,7 +103,6 @@ export async function getPlan(userId: string, planId: string, client?: PoolClien
     responsiblePerson: string | null;
     advisoryTiming: string | null;
     position: number;
-    listeningApprovedAt: string | null;
     playlistItemId: string | null;
     sourcePlaylistId: string | null;
     version: number;
@@ -119,7 +116,7 @@ export async function getPlan(userId: string, planId: string, client?: PoolClien
   }>(
     `SELECT c.id, c.stage_id AS "stageId", c.revision_id AS "revisionId", c.instruction,
       c.responsible_person AS "responsiblePerson", c.advisory_timing AS "advisoryTiming", c.position,
-      c.listening_approved_at AS "listeningApprovedAt", c.playlist_item_id AS "playlistItemId",
+      c.playlist_item_id AS "playlistItemId",
       c.source_playlist_id AS "sourcePlaylistId", c.version,
       r.asset_id AS "assetId", a.original_filename AS "assetFilename", r.name AS "revisionName",
       r.trim_start_ms AS "trimStartMs", r.trim_end_ms AS "trimEndMs",
@@ -155,8 +152,7 @@ export async function updatePlan(userId: string, planId: string, input: {
   }
   const updated = await query(
     `UPDATE wedding_plans SET name = $3, wedding_date = $4, location = $5, time_zone = $6, notes = $7,
-      state = CASE WHEN state = 'READY' THEN 'NEEDS_REVIEW' ELSE state END,
-      listening_approved_at = NULL, version = version + 1, updated_at = now()
+      state = 'DRAFT', version = version + 1, updated_at = now()
      WHERE id = $1 AND owner_user_id = $2 AND version = $8 AND state <> 'ARCHIVED'
      RETURNING version`,
     [
@@ -356,7 +352,6 @@ export async function updateCue(userId: string, planId: string, cueId: string, i
   responsiblePerson?: string | null;
   advisoryTiming?: string | null;
   revisionId?: string;
-  listeningApproved?: boolean;
   version: number;
 }) {
   const plan = await getPlan(userId, planId);
@@ -367,13 +362,10 @@ export async function updateCue(userId: string, planId: string, cueId: string, i
     const revision = await one("SELECT id FROM audio_revisions WHERE id = $1 AND owner_user_id = $2", [input.revisionId, userId]);
     if (!revision) throw new AppError(404, "NOT_FOUND", "Không thấy bản chỉnh.");
   }
-  const replaced = input.revisionId !== undefined && input.revisionId !== cue.revisionId;
-  const approval = replaced ? false : input.listeningApproved ?? null;
   return changePlan(userId, planId, input.version, async (client) => {
     await client.query(
       `UPDATE music_cues SET instruction = $2, responsible_person = $3, advisory_timing = $4,
         revision_id = coalesce($5, revision_id),
-        listening_approved_at = CASE WHEN $6::boolean THEN now() WHEN $6::boolean = false THEN NULL ELSE listening_approved_at END,
         version = version + 1
        WHERE id = $1`,
       [
@@ -382,37 +374,20 @@ export async function updateCue(userId: string, planId: string, cueId: string, i
         input.responsiblePerson === undefined ? cue.responsiblePerson : input.responsiblePerson,
         input.advisoryTiming === undefined ? cue.advisoryTiming : input.advisoryTiming,
         input.revisionId ?? null,
-        approval,
       ],
     );
   });
 }
 
-export async function readinessForPlan(userId: string, planId: string, client?: PoolClient) {
+export async function exportChecksForPlan(userId: string, planId: string, client?: PoolClient) {
   const plan = await getPlan(userId, planId, client);
-  const stages = await readinessStages(plan.stages, client);
-  return { state: plan.state, version: plan.version, checks: evaluateReadiness(stages) };
+  const stages = await exportCheckStages(plan.stages, client);
+  return { state: plan.state, version: plan.version, checks: evaluateExportChecks(stages) };
 }
 
-export async function confirmReadiness(userId: string, planId: string, version: number) {
-  const report = await readinessForPlan(userId, planId);
-  assertNotArchived(report.state);
-  if (versionsConflict(report.version, version)) throw new AppError(409, "CONFLICT", "Kế hoạch đã được sửa ở một phiên khác.");
-  if (report.checks.length > 0) {
-    throw new AppError(422, "NOT_READY", "Kế hoạch còn mục chưa đạt.", { checks: report.checks });
-  }
-  const confirmed = await query(
-    `UPDATE wedding_plans SET state = 'READY', listening_approved_at = now(), version = version + 1, updated_at = now()
-     WHERE id = $1 AND owner_user_id = $2 AND version = $3 RETURNING id`,
-    [planId, userId, version],
-  );
-  if (!confirmed.length) throw new AppError(409, "CONFLICT", "Kế hoạch đã được sửa ở một phiên khác.");
-  return getPlan(userId, planId);
-}
-
-async function readinessStages(stages: Awaited<ReturnType<typeof getPlan>>["stages"], client?: PoolClient): Promise<ReadinessStage[]> {
+async function exportCheckStages(stages: Awaited<ReturnType<typeof getPlan>>["stages"], client?: PoolClient): Promise<ExportCheckStage[]> {
   const run = runner(client);
-  const result: ReadinessStage[] = [];
+  const result: ExportCheckStage[] = [];
   for (const stage of stages) {
     const cues = [];
     for (const cue of stage.cues) {
@@ -436,14 +411,13 @@ async function readinessStages(stages: Awaited<ReturnType<typeof getPlan>>["stag
         [cue.revisionId],
       );
       const expected = row ? row.trimEndMs - row.trimStartMs : 0;
-      const assetStatus: ReadinessCue["assetStatus"] =
+      const assetStatus: ExportCheckCue["assetStatus"] =
         row?.assetStatus === "READY" || row?.assetStatus === "FAILED" ? row.assetStatus : "MISSING";
       cues.push({
         id: cue.id,
         revisionId: cue.revisionId,
         assetStatus,
-        exportState: (row?.exportState ?? "NONE") as ReadinessStage["cues"][number]["exportState"],
-        listeningApproved: Boolean(cue.listeningApprovedAt),
+        exportState: (row?.exportState ?? "NONE") as ExportCheckStage["cues"][number]["exportState"],
         permission: row?.permission ?? "PREVIEW_ALLOWED",
         durationDeltaMs: row?.durationMs == null ? null : row.durationMs - expected,
       });
@@ -459,8 +433,8 @@ async function changePlan(userId: string, planId: string, version: number, chang
     await client.query("BEGIN");
     const bumped = await client.query(
       `UPDATE wedding_plans SET
-         state = CASE WHEN state IN ('READY', 'NEEDS_REVIEW') THEN 'NEEDS_REVIEW' WHEN state = 'ARCHIVED' THEN 'ARCHIVED' ELSE 'DRAFT' END,
-         listening_approved_at = NULL, version = version + 1, updated_at = now()
+         state = CASE WHEN state = 'ARCHIVED' THEN 'ARCHIVED' ELSE 'DRAFT' END,
+         version = version + 1, updated_at = now()
        WHERE id = $1 AND owner_user_id = $2 AND version = $3 RETURNING state`,
       [planId, userId, version],
     );

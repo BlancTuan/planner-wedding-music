@@ -2,12 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AlertIcon, CheckIcon } from "@/components/icons";
 
 export const planStateLabels: Record<string, string> = {
   DRAFT: "Bản nháp",
-  READY: "Sẵn sàng",
-  NEEDS_REVIEW: "Cần xem lại",
   ARCHIVED: "Đã lưu trữ",
 };
 
@@ -20,14 +17,8 @@ export function weddingDateLabel(value: string | null | undefined): string | nul
 }
 
 export function PlanStateChip({ state }: { state: string }) {
-  const label = planStateLabels[state] ?? "Không rõ trạng thái";
-  if (state === "READY") {
-    return <span className="chip chip-ok"><CheckIcon />{label}</span>;
-  }
-  if (state === "NEEDS_REVIEW") {
-    return <span className="chip chip-warn"><AlertIcon />{label}</span>;
-  }
-  return <span className="chip">{label}</span>;
+  if (state === "DRAFT") return null;
+  return <span className="chip">{planStateLabels[state] ?? "Không rõ trạng thái"}</span>;
 }
 
 export function PlanNav({ planId }: { planId: string }) {
@@ -35,7 +26,6 @@ export function PlanNav({ planId }: { planId: string }) {
   const base = `/ke-hoach/${planId}`;
   const items = [
     { href: base, label: "Trình tự lễ" },
-    { href: `${base}/san-sang`, label: "Kiểm tra sẵn sàng" },
     { href: `${base}/ban-giao`, label: "Bàn giao" },
   ];
   return (

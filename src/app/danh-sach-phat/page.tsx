@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useConfirm } from "@/components/confirm-dialog";
 import { clock } from "@/components/format";
 import { AlertIcon, PlusIcon, TrashIcon } from "@/components/icons";
 
 type Playlist = { id: string; name: string; description?: string | null; durationMs?: string | number | null };
 
 export default function PlaylistsPage() {
+  const confirm = useConfirm();
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState("");
   const [items, setItems] = useState<Playlist[] | null>(null);
@@ -16,7 +18,12 @@ export default function PlaylistsPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function remove(item: Playlist) {
-    if (!window.confirm(`Xoá danh sách "${item.name}"? Thao tác này không hoàn tác được. File nhạc trong thư viện vẫn còn.`)) return;
+    const approved = await confirm({
+      title: `Xoá danh sách "${item.name}"?`,
+      message: "Thao tác này không hoàn tác được. File nhạc trong thư viện vẫn còn.",
+      confirmLabel: "Xoá danh sách",
+    });
+    if (!approved) return;
     setDeletingId(item.id);
     setMessage("");
     try {

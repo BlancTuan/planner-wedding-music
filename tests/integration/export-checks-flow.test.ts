@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deleteAccount, openSession, type SessionUser } from "@/server/auth";
 import { createUpload, saveRevision } from "@/server/media/assets";
-import { addCue, addStage, confirmReadiness, createPlan, getPlan, readinessForPlan, updateCue } from "@/server/plans";
+import { addCue, addStage, createPlan, exportChecksForPlan, getPlan, updateCue } from "@/server/plans";
 import { exportNow } from "../helpers/exports";
 
 let user: SessionUser;
@@ -47,26 +47,23 @@ afterAll(async () => {
   await deleteAccount(user, true, user.version);
 });
 
-describe("readiness checks", () => {
+describe("export checks", () => {
   it("reports a cue whose revision has no MP3 export", async () => {
-    const { planId, cueId, version } = await planWithCue(await newRevision(1200));
-    await updateCue(user.id, planId, cueId, { listeningApproved: true, version });
+    const { planId } = await planWithCue(await newRevision(1200));
 
-    const report = await readinessForPlan(user.id, planId);
+    const report = await exportChecksForPlan(user.id, planId);
 
     expect(report.checks.map((check) => check.code)).toEqual(["MISSING_EXPORT"]);
-    await expect(confirmReadiness(user.id, planId, report.version)).rejects.toMatchObject({ status: 422, code: "NOT_READY" });
   });
 
-  it("passes once the export is completed and the cue is approved", async () => {
+  it("passes once the export is completed without any listening confirmation", async () => {
     const revisionId = await newRevision(1300);
     await exportNow(user.id, revisionId, `e-${randomUUID()}`);
-    const { planId, cueId, version } = await planWithCue(revisionId);
-    const approved = await updateCue(user.id, planId, cueId, { listeningApproved: true, version });
+    const { planId } = await planWithCue(revisionId);
 
-    const ready = await confirmReadiness(user.id, planId, approved.version);
+    const report = await exportChecksForPlan(user.id, planId);
 
-    expect(ready.state).toBe("READY");
+    expect(report.checks).toEqual([]);
   });
 
   it("returns cue display details so the page does not show raw ids", async () => {
@@ -84,39 +81,22 @@ describe("readiness checks", () => {
 });
 
 describe("cue edits", () => {
-  it("clears the listening approval when the revision is replaced", async () => {
+  it("replaces the revision of a cue", async () => {
     const first = await newRevision(1500);
     const second = await newRevision(1600);
     const { planId, cueId, version } = await planWithCue(first);
-    const approved = await updateCue(user.id, planId, cueId, { listeningApproved: true, version });
-    expect(approved.stages[0].cues[0].listeningApprovedAt).toBeTruthy();
 
-    const replaced = await updateCue(user.id, planId, cueId, { revisionId: second, version: approved.version });
+    const replaced = await updateCue(user.id, planId, cueId, { revisionId: second, version });
 
     expect(replaced.stages[0].cues[0].revisionId).toBe(second);
-    expect(replaced.stages[0].cues[0].listeningApprovedAt).toBeNull();
   });
 
-  it("bumps the plan version when only the approval or the responsible person changes", async () => {
+  it("bumps the plan version when the responsible person changes and rejects a stale version", async () => {
     const { planId, cueId, version } = await planWithCue(await newRevision(1700));
 
-    const approved = await updateCue(user.id, planId, cueId, { listeningApproved: true, version });
-    expect(approved.version).toBe(version + 1);
-    const assigned = await updateCue(user.id, planId, cueId, { responsiblePerson: "DJ Nam", version: approved.version });
-    expect(assigned.version).toBe(version + 2);
+    const assigned = await updateCue(user.id, planId, cueId, { responsiblePerson: "DJ Nam", version });
+    expect(assigned.version).toBe(version + 1);
 
-    await expect(updateCue(user.id, planId, cueId, { listeningApproved: false, version })).rejects.toMatchObject({ status: 409 });
-  });
-
-  it("moves a READY plan to NEEDS_REVIEW when a cue approval is withdrawn", async () => {
-    const revisionId = await newRevision(1800);
-    await exportNow(user.id, revisionId, `e-${randomUUID()}`);
-    const { planId, cueId, version } = await planWithCue(revisionId);
-    const approved = await updateCue(user.id, planId, cueId, { listeningApproved: true, version });
-    const ready = await confirmReadiness(user.id, planId, approved.version);
-
-    const withdrawn = await updateCue(user.id, planId, cueId, { listeningApproved: false, version: ready.version });
-
-    expect(withdrawn.state).toBe("NEEDS_REVIEW");
+    await expect(updateCue(user.id, planId, cueId, { responsiblePerson: "DJ Hoa", version })).rejects.toMatchObject({ status: 409 });
   });
 });

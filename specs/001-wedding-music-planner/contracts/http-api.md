@@ -70,6 +70,7 @@ Google sign-in starts at `/api/auth/google` and returns through `/api/auth/googl
 | GET | `/api/assets/{assetId}/revisions` | Owner | Immutable history |
 | POST | `/api/assets/{assetId}/revisions` | Owner | Creates a revision. Does not update an existing row. |
 | GET | `/api/revisions/{revisionId}` | Owner | One revision |
+| PATCH | `/api/revisions/{revisionId}` | Owner | Updates the revision in place (same id). Body: `trimStartMs`, `trimEndMs`, `fadeInMs`, `fadeOutMs`, `gainDb`, optional `name`. Validates like a new revision. When a completed MP3 exists, a new MP3 is rendered first, then the revision row and export row are swapped in one transaction and the old file is removed. Returns `{ revision, export }`. `409 EXPORT_IN_PROGRESS` while an export runs, `413 QUOTA_EXCEEDED` when the new MP3 does not fit. Plans using the revision get a new `version` and their handoff packages become outdated. |
 | POST | `/api/revisions/{revisionId}/exports` | Owner | Queues an export |
 | GET | `/api/exports/{exportId}` | Owner | Job status |
 | POST | `/api/exports/{exportId}/cancel` | Owner | Cancels unfinished work |
@@ -128,8 +129,6 @@ A YouTube host with no permitted adapter finishes as `acquisitionState: BLOCKED`
 | PATCH | `/api/plans/{planId}/cues/{cueId}` | Owner | Instruction, person, timing, revision replacement, listening approval |
 | PUT | `/api/plans/{planId}/stages/{stageId}/cues/order` | Owner | Reorder |
 | DELETE | `/api/plans/{planId}/cues/{cueId}` | Owner | Remove cue |
-| GET | `/api/plans/{planId}/readiness` | Owner | `{ checks: [{ code, message, stageId, cueId }] }` |
-| POST | `/api/plans/{planId}/readiness/confirm` | Owner | Sets `READY` only when checks are empty |
 | POST | `/api/plans/{planId}/handoff` | Owner | Builds a package from the current ready snapshot |
 | GET | `/api/plans/{planId}/handoff` | Owner | `{ items: [{ id, planVersion, state, isOutdated, byteSize, createdAt }] }`, newest first |
 | GET | `/api/plans/{planId}/handoff/{packageId}` | Owner | Status, including `isOutdated` |

@@ -20,3 +20,5 @@ __pycache__/
 /storage/
 coverage/
 dist/
+.vercel
+.env*

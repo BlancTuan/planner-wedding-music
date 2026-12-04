@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { clock } from "@/components/format";
 import { AlertIcon, PauseIcon, PlayIcon, VolumeIcon } from "@/components/icons";
 
@@ -15,7 +15,19 @@ export function releasePlayback(audio: HTMLAudioElement) {
   if (active === audio) active = null;
 }
 
-export function AudioPlayer({ src, label, name, compact = false }: { src: string; label: string; name?: string; compact?: boolean }) {
+export function AudioPlayer({
+  src,
+  label,
+  name,
+  compact = false,
+  actions,
+}: {
+  src: string;
+  label: string;
+  name?: string;
+  compact?: boolean;
+  actions?: ReactNode;
+}) {
   const ref = useRef<HTMLAudioElement>(null);
   const id = useId();
   const [message, setMessage] = useState("");
@@ -95,6 +107,7 @@ export function AudioPlayer({ src, label, name, compact = false }: { src: string
         >
           {playing ? <PauseIcon className="h-5 w-5" /> : <PlayIcon className={compact ? "h-5 w-5" : "h-6 w-6"} />}
         </button>
+        {actions}
         <div className="flex min-w-[180px] flex-1 items-center gap-3">
           <span className="tnum w-12 shrink-0 text-right text-sm text-muted">{clock(current * 1000)}</span>
           <label className="sr-only" htmlFor={`${id}-seek`}>Vị trí phát</label>

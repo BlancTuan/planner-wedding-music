@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRightIcon, CheckIcon, ClockIcon, HeadphonesIcon, PackageIcon, ScissorsIcon, SearchIcon } from "@/components/icons";
+import { SiteFooter } from "@/components/site-footer";
 import { listCategories } from "@/server/catalog";
 
 const heroLines = ["Nhạc cưới cho", "từng nghi lễ, cắt", "sẵn thành MP3."];
@@ -22,7 +23,7 @@ const steps = [
   {
     icon: PackageIcon,
     title: "Bàn giao cho người phát nhạc",
-    copy: "Một gói ZIP gồm các MP3 đã nghe, hướng dẫn PDF và bảng CSV theo đúng thứ tự lễ.",
+    copy: "Một gói ZIP gồm các MP3 đã xuất, hướng dẫn PDF và bảng CSV theo đúng thứ tự lễ.",
     href: "/ke-hoach",
     action: "Xem kế hoạch lễ",
   },
@@ -188,14 +189,15 @@ export default async function HomePage() {
       <section aria-labelledby="close-title" className="py-24 max-md:py-16">
         <div className="wrap flex flex-wrap items-end justify-between gap-8">
           <div>
-            <h2 id="close-title" className="section-title max-w-[24ch]">Gói bàn giao chỉ gồm những bản bạn đã nghe lại.</h2>
+            <h2 id="close-title" className="section-title max-w-[24ch]">Gói bàn giao gồm đúng những bản MP3 bạn đã chọn.</h2>
             <p className="mt-4 max-w-measure text-base text-muted">
-              Trước khi tạo gói, trang kiểm tra sẵn sàng liệt kê từng phần còn thiếu nhạc, chưa xuất MP3 hoặc chưa được nghe.
+              Khi tạo gói, hệ thống báo từng phần còn thiếu nhạc hoặc chưa xuất MP3 để bạn bổ sung.
             </p>
           </div>
           <Link href="/ke-hoach" className="btn btn-secondary max-sm:w-full">Lập kế hoạch lễ</Link>
         </div>
       </section>
+      <SiteFooter />
     </div>
   );
 }

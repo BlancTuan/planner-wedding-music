@@ -2,20 +2,24 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import { AudioPlayer } from "@/components/audio-player";
 import { ExportControl } from "@/components/export-control";
+import { useConfirm } from "@/components/confirm-dialog";
+import { CUE_UPDATED_FLASH, CUE_UPDATED_MESSAGE } from "@/components/cue-update-flash";
 import { clock } from "@/components/format";
 import {
   AlertIcon,
   ArrowDownIcon,
   ArrowLeftIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
   CheckIcon,
   ClockIcon,
   CopyIcon,
   InfoIcon,
   NoteIcon,
+  PencilIcon,
   PlusIcon,
   TrashIcon,
 } from "@/components/icons";
@@ -24,9 +28,9 @@ import { PlanNav, PlanStateChip, weddingDateLabel } from "@/components/plan-nav"
 type Cue = {
   id: string;
   revisionId: string;
+  assetId: string;
   instruction: string | null;
   responsiblePerson: string | null;
-  listeningApprovedAt: string | null;
   assetFilename: string | null;
   revisionName: string | null;
   trimStartMs: number;
@@ -76,7 +80,6 @@ function summarize(stages: Stage[]) {
   let required = 0;
   let withMusic = 0;
   let cues = 0;
-  let unheard = 0;
   let mp3 = 0;
   for (const stage of stages) {
     if (stage.status !== "MUSIC_REQUIRED") continue;
@@ -84,11 +87,10 @@ function summarize(stages: Stage[]) {
     if (stage.cues.length > 0) withMusic += 1;
     for (const cue of stage.cues) {
       cues += 1;
-      if (!cue.listeningApprovedAt) unheard += 1;
       if (cue.exportState === "COMPLETED" && cue.exportId) mp3 += 1;
     }
   }
-  return { required, withMusic, cues, unheard, mp3 };
+  return { required, withMusic, cues, mp3 };
 }
 
 const summaryClass = "flex min-w-0 flex-col justify-between gap-1 border-l border-line pl-4 max-sm:pl-3";
@@ -97,11 +99,18 @@ const disclosureSummary = "cursor-pointer list-none [&::-webkit-details-marker]:
 export default function PlanDetailPage({ params }: { params: Promise<{ planId: string }> }) {
   const { planId } = use(params);
   const router = useRouter();
+  const confirm = useConfirm();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [revisions, setRevisions] = useState<RevisionOption[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistOption[]>([]);
   const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
   const [loadError, setLoadError] = useState("");
+  const dirtyCues = useRef(new Set<string>());
+  const handleDirtyChange = useCallback((cueId: string, dirty: boolean) => {
+    if (dirty) dirtyCues.current.add(cueId);
+    else dirtyCues.current.delete(cueId);
+  }, []);
 
   const load = useCallback(async () => {
     const response = await fetch(`/api/plans/${planId}`);
@@ -118,9 +127,25 @@ export default function PlanDetailPage({ params }: { params: Promise<{ planId: s
 
   const loaded = plan !== null;
   useEffect(() => {
-    if (!loaded || !window.location.hash.startsWith("#stage-")) return;
-    document.getElementById(decodeURIComponent(window.location.hash.slice(1)))?.scrollIntoView({ block: "start" });
+    if (!loaded) return;
+    const hash = window.location.hash;
+    if (!hash.startsWith("#stage-") && !hash.startsWith("#cue-")) return;
+    document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: hash.startsWith("#cue-") ? "center" : "start" });
   }, [loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const flash = sessionStorage.getItem(CUE_UPDATED_FLASH);
+    if (!flash) return;
+    sessionStorage.removeItem(CUE_UPDATED_FLASH);
+    setNotice(CUE_UPDATED_MESSAGE);
+  }, [loaded]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     void load();
@@ -213,14 +238,10 @@ export default function PlanDetailPage({ params }: { params: Promise<{ planId: s
           <PlanStateChip state={plan.state} />
         </div>
         {meta ? <p className="mt-3 text-lead text-muted">{meta}</p> : null}
-        <dl className="mt-8 grid max-w-3xl grid-cols-3 gap-6 max-sm:gap-3">
+        <dl className="mt-8 grid max-w-xl grid-cols-2 gap-6 max-sm:gap-3">
           <div className={summaryClass}>
             <dt className="label">Phần cần nhạc đã có bài</dt>
             <dd className="tnum font-serif text-h2 max-sm:text-h3">{stats.withMusic}/{stats.required}</dd>
-          </div>
-          <div className={summaryClass}>
-            <dt className="label">Điểm nhạc chưa nghe</dt>
-            <dd className={`tnum font-serif text-h2 max-sm:text-h3 ${stats.unheard > 0 ? "text-warn" : ""}`}>{stats.unheard}</dd>
           </div>
           <div className={summaryClass}>
             <dt className="label">MP3 sẵn sàng</dt>
@@ -231,6 +252,13 @@ export default function PlanDetailPage({ params }: { params: Promise<{ planId: s
 
       <PlanNav planId={planId} />
 
+      {notice ? (
+        <p className="notice notice-ok sticky top-[calc(var(--nav-h)+8px)] z-20 mt-6 flex items-center gap-3" role="status">
+          <CheckIcon />
+          <span className="flex-1">{notice}</span>
+          <button type="button" className="link" onClick={() => setNotice("")}>Đóng</button>
+        </p>
+      ) : null}
       {message ? (
         <p className="notice notice-error sticky top-[calc(var(--nav-h)+8px)] z-20 mt-6" role="alert"><AlertIcon />{message}</p>
       ) : null}
@@ -258,7 +286,12 @@ export default function PlanDetailPage({ params }: { params: Promise<{ planId: s
           if (result) router.push(`/ke-hoach/${result.id}`);
         }}
         onDelete={async () => {
-          if (!window.confirm(`Xoá kế hoạch "${plan.name}"? Thao tác này không hoàn tác được.`)) return;
+          const approved = await confirm({
+            title: `Xoá kế hoạch "${plan.name}"?`,
+            message: "Toàn bộ phần lễ và điểm nhạc trong kế hoạch sẽ bị xoá. Thao tác này không hoàn tác được.",
+            confirmLabel: "Xoá kế hoạch",
+          });
+          if (!approved) return;
           const response = await fetch(`/api/plans/${planId}`, {
             method: "DELETE",
             headers: { "content-type": "application/json" },
@@ -283,6 +316,7 @@ export default function PlanDetailPage({ params }: { params: Promise<{ planId: s
             {plan.stages.map((stage, index) => (
               <StageCard
                 key={stage.id}
+                planId={planId}
                 stage={stage}
                 index={index}
                 last={index === plan.stages.length - 1}
@@ -291,11 +325,25 @@ export default function PlanDetailPage({ params }: { params: Promise<{ planId: s
                 playlists={playlists}
                 act={act}
                 reload={load}
+                onDirtyChange={handleDirtyChange}
               />
             ))}
           </ol>
         )}
         <AddStageForm act={act} />
+        <div className="mt-12 flex justify-end border-t border-line pt-8 max-sm:justify-stretch">
+          <Link
+            className="btn btn-primary max-sm:w-full"
+            href={`/ke-hoach/${planId}/ban-giao`}
+            onClick={(event) => {
+              if (dirtyCues.current.size > 0 && !window.confirm("Còn điểm nhạc chưa lưu. Rời trang sẽ mất các thay đổi đó. Vẫn tiếp tục đến Bàn giao?")) {
+                event.preventDefault();
+              }
+            }}
+          >
+            Tiếp tục đến Bàn giao<ArrowRightIcon />
+          </Link>
+        </div>
       </section>
     </div>
   );
@@ -400,6 +448,7 @@ function StageStatusChip({ stage }: { stage: Stage }) {
 }
 
 function StageCard({
+  planId,
   stage,
   index,
   last,
@@ -408,7 +457,9 @@ function StageCard({
   playlists,
   act,
   reload,
+  onDirtyChange,
 }: {
+  planId: string;
   stage: Stage;
   index: number;
   last: boolean;
@@ -417,7 +468,11 @@ function StageCard({
   playlists: PlaylistOption[];
   act: Act;
   reload: () => Promise<void>;
+  onDirtyChange: (cueId: string, dirty: boolean) => void;
 }) {
+  const confirm = useConfirm();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const [revisionId, setRevisionId] = useState("");
   const [instruction, setInstruction] = useState("");
   const [playlistId, setPlaylistId] = useState("");
@@ -425,6 +480,11 @@ function StageCard({
   const active = stage.status === "MUSIC_REQUIRED";
   const number = index + 1;
   const hasSnapshot = stage.cues.some((cue) => cue.sourcePlaylistId === playlistId);
+  const lastCue = stage.cues[stage.cues.length - 1];
+  const collapsePicker = () => {
+    setPickerOpen(false);
+    toggleRef.current?.focus({ preventScroll: true });
+  };
   return (
     <li className="grid md:grid-cols-[64px_minmax(0,1fr)] md:gap-x-6 lg:grid-cols-[96px_minmax(0,1fr)]" aria-labelledby={`stage-${stage.id}`}>
       <div className="relative border-r-2 border-champagne-deep pr-4 pt-1 lg:pr-6 text-right max-md:hidden">
@@ -463,8 +523,13 @@ function StageCard({
               onClick={() => void act({ action: "reorder-stages", stageIds: moved(stageIds, index, 1) })}><ArrowDownIcon /></button>
             <button type="button" className="icon-btn" aria-label={`Nhân bản phần ${stage.name}`}
               onClick={() => void act({ action: "duplicate-stage", stageId: stage.id })}><CopyIcon /></button>
-            <button type="button" className="icon-btn icon-btn-danger" aria-label={`Xoá phần ${stage.name}`} onClick={() => {
-              if (window.confirm(`Xoá phần "${stage.name}" cùng ${stage.cues.length} điểm nhạc?`)) void act({ action: "remove-stage", stageId: stage.id });
+            <button type="button" className="icon-btn icon-btn-danger" aria-label={`Xoá phần ${stage.name}`} onClick={async () => {
+              const approved = await confirm({
+                title: `Xoá phần "${stage.name}"?`,
+                message: `Phần này và ${stage.cues.length} điểm nhạc trong đó sẽ bị xoá khỏi kế hoạch.`,
+                confirmLabel: "Xoá phần",
+              });
+              if (approved) void act({ action: "remove-stage", stageId: stage.id });
             }}><TrashIcon /></button>
           </div>
         </div>
@@ -493,75 +558,114 @@ function StageCard({
         {stage.cues.length > 0 ? (
           <ul className={`mt-4 flex flex-col gap-3 ${active ? "" : "border-l-2 border-dashed border-champagne-deep pl-4"}`}>
             {stage.cues.map((cue, cueIndex) => (
-              <CueRow key={`${cue.id}|${cue.instruction}|${cue.responsiblePerson}`} cue={cue} index={cueIndex} stageId={stage.id} stageName={stage.name} cueIds={cueIds} act={act} reload={reload} />
+              <CueRow key={`${cue.id}|${cue.instruction}|${cue.responsiblePerson}`} planId={planId} cue={cue} index={cueIndex} stageId={stage.id} stageName={stage.name} cueIds={cueIds} act={act} reload={reload} onDirtyChange={onDirtyChange} />
             ))}
           </ul>
         ) : null}
         {stage.cues.length === 0 && active ? <p className="mt-4 text-muted">Chưa có bài cho phần này.</p> : null}
 
-        <details className="group mt-4">
-          <summary className={`${disclosureSummary} btn btn-secondary btn-sm max-sm:w-full`}>
-            <PlusIcon />Thêm nhạc cho phần này
-          </summary>
-          <div className="mt-4 grid gap-6 rounded-md border border-line p-6 max-md:p-4 lg:grid-cols-2">
-            <form
-              className="flex min-w-0 flex-col gap-4"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                if (!revisionId) return;
-                if (await act({ action: "add-cue", stageId: stage.id, revisionId, instruction: instruction || null })) {
-                  setRevisionId("");
-                  setInstruction("");
-                }
-              }}
-            >
-              <p className="font-medium">Thêm một bản chỉnh</p>
-              <div className="field">
-                <label className="label" htmlFor={`rev-${stage.id}`}>Bản chỉnh trong thư viện<span className="sr-only"> cho phần {stage.name}</span></label>
-                <select id={`rev-${stage.id}`} required value={revisionId} onChange={(event) => setRevisionId(event.target.value)} className="select">
-                  <option value="">Chọn bản chỉnh</option>
-                  {revisions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-                </select>
-                {revisions.length === 0 ? <p className="hint">Thư viện chưa có bản chỉnh nào. <Link className="link" href="/thu-vien">Mở thư viện</Link></p> : null}
-              </div>
-              <div className="field">
-                <label className="label" htmlFor={`ins-${stage.id}`}>Cách phát<span className="sr-only"> cho phần {stage.name}</span></label>
-                <input id={`ins-${stage.id}`} value={instruction} maxLength={2000} onChange={(event) => setInstruction(event.target.value)} placeholder="Ví dụ: khi MC mời cô dâu" className="input" />
-              </div>
-              <button className="btn btn-secondary self-start max-sm:w-full" type="submit">Thêm điểm nhạc</button>
-            </form>
-            <div className="flex min-w-0 flex-col gap-4 max-lg:border-t max-lg:border-line max-lg:pt-6 lg:border-l lg:border-line lg:pl-6">
-              <p className="font-medium">Thêm từ danh sách phát</p>
-              {playlists.length === 0 ? (
-                <p className="hint">
-                  Chưa có danh sách phát. <Link className="link" href="/danh-sach-phat">Tạo danh sách phát</Link>, xếp các bài, rồi chép cả danh sách vào phần này.
-                </p>
-              ) : (
+        <div className="mt-4">
+          <button
+            ref={toggleRef}
+            type="button"
+            id={`picker-toggle-${stage.id}`}
+            aria-expanded={pickerOpen}
+            aria-controls={`picker-${stage.id}`}
+            className="group flex min-h-[48px] w-full items-center gap-3 rounded-md border border-line bg-paper px-4 py-2 text-left transition-colors hover:border-champagne-deep"
+            onClick={() => setPickerOpen((open) => !open)}
+          >
+            {lastCue ? (
+              <>
+                <NoteIcon className="h-5 w-5 shrink-0 text-wine" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{lastCue.revisionName || lastCue.assetFilename || "Không tên"}</span>
+                  <span className="tnum block truncate text-sm text-muted">
+                    {clock(lastCue.trimStartMs, true)} → {clock(lastCue.trimEndMs, true)}
+                    {stage.cues.length > 1 ? ` · và ${stage.cues.length - 1} bài khác` : ""}
+                  </span>
+                </span>
+                <span className="shrink-0 text-sm font-medium text-wine max-sm:sr-only">Thêm hoặc đổi nhạc</span>
+              </>
+            ) : (
+              <>
+                <PlusIcon className="h-5 w-5 shrink-0 text-wine" />
+                <span className="min-w-0 flex-1 font-medium">Thêm nhạc cho phần này</span>
+              </>
+            )}
+            <ArrowDownIcon className={`h-5 w-5 shrink-0 transition-transform duration-200 motion-reduce:transition-none ${pickerOpen ? "rotate-180" : ""}`} />
+          </button>
+          <div
+            id={`picker-${stage.id}`}
+            role="region"
+            aria-labelledby={`picker-toggle-${stage.id}`}
+            inert={!pickerOpen}
+            className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+              pickerOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+            }`}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="mt-3 grid gap-6 rounded-md border border-line p-6 max-md:p-4 lg:grid-cols-2">
                 <form
                   className="flex min-w-0 flex-col gap-4"
                   onSubmit={async (event) => {
                     event.preventDefault();
-                    if (!playlistId) return;
-                    const snapshot = stage.cues.some((cue) => cue.sourcePlaylistId === playlistId);
-                    await act({ action: snapshot ? "refresh-playlist" : "snapshot", stageId: stage.id, playlistId });
+                    if (!revisionId) return;
+                    if (await act({ action: "add-cue", stageId: stage.id, revisionId, instruction: instruction || null })) {
+                      setRevisionId("");
+                      setInstruction("");
+                      collapsePicker();
+                    }
                   }}
                 >
+                  <p className="font-medium">Thêm một bản chỉnh</p>
                   <div className="field">
-                    <label className="label" htmlFor={`pl-${stage.id}`}>Danh sách phát<span className="sr-only"> cho phần {stage.name}</span></label>
-                    <select id={`pl-${stage.id}`} required value={playlistId} onChange={(event) => setPlaylistId(event.target.value)} className="select">
-                      <option value="">Chọn danh sách phát</option>
-                      {playlists.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                    <label className="label" htmlFor={`rev-${stage.id}`}>Bản chỉnh trong thư viện<span className="sr-only"> cho phần {stage.name}</span></label>
+                    <select id={`rev-${stage.id}`} required value={revisionId} onChange={(event) => setRevisionId(event.target.value)} className="select">
+                      <option value="">Chọn bản chỉnh</option>
+                      {revisions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
                     </select>
-                    <p className="hint">Các bài được chép vào phần này. Danh sách đổi sau đó thì bấm làm mới.</p>
+                    {revisions.length === 0 ? <p className="hint">Thư viện chưa có bản chỉnh nào. <Link className="link" href="/thu-vien">Mở thư viện</Link></p> : null}
                   </div>
-                  <button className="btn btn-secondary self-start max-sm:w-full" type="submit">
-                    {hasSnapshot ? "Làm mới từ danh sách" : "Chép vào phần này"}
-                  </button>
+                  <div className="field">
+                    <label className="label" htmlFor={`ins-${stage.id}`}>Cách phát<span className="sr-only"> cho phần {stage.name}</span></label>
+                    <input id={`ins-${stage.id}`} value={instruction} maxLength={2000} onChange={(event) => setInstruction(event.target.value)} placeholder="Ví dụ: khi MC mời cô dâu" className="input" />
+                  </div>
+                  <button className="btn btn-secondary self-start max-sm:w-full" type="submit">Thêm điểm nhạc</button>
                 </form>
-              )}
+                <div className="flex min-w-0 flex-col gap-4 max-lg:border-t max-lg:border-line max-lg:pt-6 lg:border-l lg:border-line lg:pl-6">
+                  <p className="font-medium">Thêm từ danh sách phát</p>
+                  {playlists.length === 0 ? (
+                    <p className="hint">
+                      Chưa có danh sách phát. <Link className="link" href="/danh-sach-phat">Tạo danh sách phát</Link>, xếp các bài, rồi chép cả danh sách vào phần này.
+                    </p>
+                  ) : (
+                    <form
+                      className="flex min-w-0 flex-col gap-4"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        if (!playlistId) return;
+                        const snapshot = stage.cues.some((cue) => cue.sourcePlaylistId === playlistId);
+                        if (await act({ action: snapshot ? "refresh-playlist" : "snapshot", stageId: stage.id, playlistId })) collapsePicker();
+                      }}
+                    >
+                      <div className="field">
+                        <label className="label" htmlFor={`pl-${stage.id}`}>Danh sách phát<span className="sr-only"> cho phần {stage.name}</span></label>
+                        <select id={`pl-${stage.id}`} required value={playlistId} onChange={(event) => setPlaylistId(event.target.value)} className="select">
+                          <option value="">Chọn danh sách phát</option>
+                          {playlists.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+                        </select>
+                        <p className="hint">Các bài được chép vào phần này. Danh sách đổi sau đó thì bấm làm mới.</p>
+                      </div>
+                      <button className="btn btn-secondary self-start max-sm:w-full" type="submit">
+                        {hasSnapshot ? "Làm mới từ danh sách" : "Chép vào phần này"}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
-        </details>
+        </div>
       </div>
     </li>
   );
@@ -617,6 +721,7 @@ function StageDetails({ stage, act }: { stage: Stage; act: Act }) {
 }
 
 function CueRow({
+  planId,
   cue,
   index,
   stageId,
@@ -624,7 +729,9 @@ function CueRow({
   cueIds,
   act,
   reload,
+  onDirtyChange,
 }: {
+  planId: string;
   cue: Cue;
   index: number;
   stageId: string;
@@ -632,10 +739,11 @@ function CueRow({
   cueIds: string[];
   act: Act;
   reload: () => Promise<void>;
+  onDirtyChange: (cueId: string, dirty: boolean) => void;
 }) {
+  const confirm = useConfirm();
   const [instruction, setInstruction] = useState(cue.instruction ?? "");
   const [responsible, setResponsible] = useState(cue.responsiblePerson ?? "");
-  const approved = Boolean(cue.listeningApprovedAt);
   const changed = instruction !== (cue.instruction ?? "") || responsible !== (cue.responsiblePerson ?? "");
   useEffect(() => {
     if (!changed) return;
@@ -643,19 +751,40 @@ function CueRow({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [changed]);
+  useEffect(() => {
+    onDirtyChange(cue.id, changed);
+    return () => onDirtyChange(cue.id, false);
+  }, [cue.id, changed, onDirtyChange]);
   const fileName = cue.revisionName || cue.assetFilename || "Không tên";
   const named = `điểm nhạc ${index + 1} (${fileName})`;
+  const editHref = `/bien-tap/${cue.assetId}?${new URLSearchParams({
+    revisionId: cue.revisionId,
+    mode: "edit",
+    returnTo: `/ke-hoach/${planId}#cue-${cue.id}`,
+  }).toString()}`;
+  const editLink = (
+    <Link
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line bg-paper text-ink transition-colors hover:border-champagne-deep hover:bg-champagne"
+      href={editHref}
+      title="Chỉnh sửa bản cắt"
+      aria-label={`Chỉnh sửa bản cắt ${named}`}
+      onClick={(event) => {
+        if (changed && !window.confirm("Điểm nhạc này còn thay đổi chưa lưu. Rời trang sẽ mất các thay đổi đó. Vẫn mở trình sửa nhạc?")) {
+          event.preventDefault();
+        }
+      }}
+    >
+      <PencilIcon className="h-5 w-5" />
+    </Link>
+  );
   return (
-    <li className="panel flex flex-col gap-4">
+    <li id={`cue-${cue.id}`} className="panel flex scroll-mt-[calc(var(--nav-h)+16px)] flex-col gap-4">
       <div className="flex flex-wrap items-start gap-3 max-sm:gap-y-1">
         <NoteIcon className="mt-1 h-5 w-5 shrink-0 text-wine" />
         <div className="min-w-0 flex-1">
           <p className="font-medium [overflow-wrap:anywhere]">{fileName}</p>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="tnum text-sm text-muted">{clock(cue.trimStartMs, true)} → {clock(cue.trimEndMs, true)}</span>
-            {approved
-              ? <span className="chip chip-ok"><CheckIcon />Đã nghe</span>
-              : <span className="chip chip-warn"><AlertIcon />Chưa nghe</span>}
           </div>
         </div>
         <div className="-mr-2 -mt-2 flex shrink-0 items-center max-sm:-ml-3 max-sm:mr-0 max-sm:mt-0 max-sm:basis-full">
@@ -663,20 +792,28 @@ function CueRow({
             onClick={() => void act({ action: "reorder-cues", stageId, cueIds: moved(cueIds, index, -1) })}><ArrowUpIcon /></button>
           <button type="button" className="icon-btn" disabled={index === cueIds.length - 1} aria-label={`Đưa ${named} xuống`}
             onClick={() => void act({ action: "reorder-cues", stageId, cueIds: moved(cueIds, index, 1) })}><ArrowDownIcon /></button>
-          <button type="button" className="icon-btn icon-btn-danger" aria-label={`Bỏ ${named} khỏi phần ${stageName}`} onClick={() => {
-            if (window.confirm("Bỏ điểm nhạc này khỏi phần lễ?")) void act({ action: "remove-cue", cueId: cue.id });
+          <button type="button" className="icon-btn icon-btn-danger" aria-label={`Bỏ ${named} khỏi phần ${stageName}`} onClick={async () => {
+            const approved = await confirm({
+              title: "Bỏ điểm nhạc này?",
+              message: `Điểm nhạc sẽ bị xoá khỏi phần ${stageName}. Bản nhạc trong thư viện vẫn được giữ.`,
+              confirmLabel: "Bỏ điểm nhạc",
+            });
+            if (approved) void act({ action: "remove-cue", cueId: cue.id });
           }}><TrashIcon /></button>
         </div>
       </div>
 
       {cue.exportState === "COMPLETED" && cue.exportId ? (
-        <AudioPlayer compact name={`${fileName}, phần ${stageName}`} src={`/api/exports/${cue.exportId}/file`} label="Nghe bản MP3 sẽ bàn giao" />
+        <AudioPlayer key={cue.exportId} compact name={`${fileName}, phần ${stageName}`} src={`/api/exports/${cue.exportId}/file`} label="Nghe bản MP3 sẽ bàn giao" actions={editLink} />
       ) : (
-        <ExportControl
-          revisionId={cue.revisionId}
-          initial={cue.exportId ? { id: cue.exportId, state: cue.exportState, errorCode: null, durationMs: null } : null}
-          onCompleted={() => void reload()}
-        />
+        <div className="flex flex-wrap items-center gap-3">
+          {editLink}
+          <ExportControl
+            revisionId={cue.revisionId}
+            initial={cue.exportId ? { id: cue.exportId, state: cue.exportState, errorCode: null, durationMs: null } : null}
+            onCompleted={() => void reload()}
+          />
+        </div>
       )}
 
       <div className="grid gap-4 md:grid-cols-2 md:gap-x-6">
@@ -690,28 +827,18 @@ function CueRow({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={approved}
-            onChange={(event) => void act({ action: "update-cue", cueId: cue.id, listeningApproved: event.target.checked })}
-          />
-          Tôi đã nghe bản này
-        </label>
-        {changed ? (
-          <div className="flex flex-wrap items-center gap-3 max-sm:w-full">
-            <span className="text-sm text-warn" role="status">Chưa lưu</span>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm max-sm:flex-1"
-              onClick={() => void act({ action: "update-cue", cueId: cue.id, instruction: instruction || null, responsiblePerson: responsible || null })}
-            >
-              Lưu điểm nhạc
-            </button>
-          </div>
-        ) : null}
-      </div>
+      {changed ? (
+        <div className="flex flex-wrap items-center justify-end gap-3 max-sm:justify-start">
+          <span className="text-sm text-warn" role="status">Chưa lưu</span>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm max-sm:flex-1"
+            onClick={() => void act({ action: "update-cue", cueId: cue.id, instruction: instruction || null, responsiblePerson: responsible || null })}
+          >
+            Lưu điểm nhạc
+          </button>
+        </div>
+      ) : null}
     </li>
   );
 }
